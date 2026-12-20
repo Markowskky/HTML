@@ -55,9 +55,9 @@
 
     <label>Siła efektu <input id="strength" type="range" min="0" max="1" step="0.01" value="0.9"></label>
     <label>Kolor <input id="color" type="color" value="#1f5bff"></label>
-    <label>Jasność tęczówki <input id="iris" type="range" min="0" max="1" step="0.01" value="0.6"></label>
-    <label>Poświata <input id="glow" type="range" min="0" max="1" step="0.01" value="0.25"></label>
-    <label>Wygładzanie (mniej migotania) <input id="smooth" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+    <label>Jasność tęczówki <input id="iris" type="range" min="0" max="1" step="0.01" value="0.65"></label>
+    <label>Poświata <input id="glow" type="range" min="0" max="1" step="0.01" value="0.15"></label>
+    <label>Wygładzanie (mniej migotania) <input id="smooth" type="range" min="0" max="1" step="0.01" value="0.5"></label>
     <label class="row"><input id="cover" type="checkbox" checked> Wykrywaj zakrywanie oczu</label>
     <label class="row"><input id="mirror" type="checkbox" checked> Odbicie lustrzane</label>
 
@@ -113,6 +113,11 @@ const EYES = [
 const $ = (id) => document.getElementById(id);
 const video = $("video"), out = $("out"), statusEl = $("status");
 const ctx = out.getContext("2d");
+// Jedna klatka służy i do wykrywania, i do rysowania – dzięki temu efekt jest zawsze dokładnie na oczach.
+const frameC = document.createElement("canvas");
+const frc = frameC.getContext("2d", { willReadFrequently: true });
+const maskC = document.createElement("canvas");
+const mkc = maskC.getContext("2d", { willReadFrequently: true });
 const fx = document.createElement("canvas");
 const fxc = fx.getContext("2d");
 
@@ -134,11 +139,11 @@ let handsSeen = -1e9;
 class OneEuro {
   constructor() { this.x = null; this.dx = 0; this.t = 0; }
   static a(cutoff, dt) { const r = 2 * Math.PI * cutoff * dt; return r / (r + 1); }
-  filter(x, t, minCutoff, beta) {
+  filter(x, t, minCutoff, beta, dCutoff = 1) {
     if (this.x === null) { this.x = x; this.t = t; return x; }
     const dt = Math.max(1e-3, t - this.t); this.t = t;
     const dx = (x - this.x) / dt;
-    this.dx += OneEuro.a(1.0, dt) * (dx - this.dx);
+    this.dx += OneEuro.a(dCutoff, dt) * (dx - this.dx);
     const cutoff = minCutoff + beta * Math.abs(this.dx);
     this.x += OneEuro.a(cutoff, dt) * (x - this.x);
     return this.x;
@@ -174,10 +179,10 @@ function updateHeadAndEyes(t, w, h) {
   const avg = (ids) => { let x = 0, y = 0; for (const i of ids) { const p = P(i); x += p[0]; y += p[1]; } return [x / ids.length, y / ids.length]; };
   const L = avg(ANCHOR_L), R = avg(ANCHOR_R);
   const gMin = 3 * Math.pow(0.08, sm), gBeta = 0.04;
-  const cx = headF[0].filter((L[0] + R[0]) / 2, t, gMin, gBeta);
-  const cy = headF[1].filter((L[1] + R[1]) / 2, t, gMin, gBeta);
-  const vx = headF[2].filter(R[0] - L[0], t, gMin, gBeta);
-  const vy = headF[3].filter(R[1] - L[1], t, gMin, gBeta);
+  const cx = headF[0].filter((L[0] + R[0]) / 2, t, gMin, gBeta, 5);
+  const cy = headF[1].filter((L[1] + R[1]) / 2, t, gMin, gBeta, 5);
+  const vx = headF[2].filter(R[0] - L[0], t, gMin, gBeta, 5);
+  const vy = headF[3].filter(R[1] - L[1], t, gMin, gBeta, 5);
   const s2 = vx * vx + vy * vy;
   if (s2 < 1) return;
   Object.assign(head, { cx, cy, vx, vy });
@@ -187,23 +192,20 @@ function updateHeadAndEyes(t, w, h) {
     const [px, py] = P(i);
     const dx = px - cx, dy = py - cy;
     const f = localF.get(i);
-    const u = f[0].filter((dx * vx + dy * vy) / s2, t, lMin, lBeta);    // wzdłuż linii oczu
-    const q = f[1].filter((-dx * vy + dy * vx) / s2, t, lMin, lBeta);   // w poprzek
+    const u = f[0].filter((dx * vx + dy * vy) / s2, t, lMin, lBeta, 4);    // wzdłuż linii oczu
+    const q = f[1].filter((-dx * vy + dy * vx) / s2, t, lMin, lBeta, 4);   // w poprzek
     smoothed[i] = { x: (cx + u * vx - q * vy) / w, y: (cy + u * vy + q * vx) / h };
   }
 }
 
 // ---------- wykrywanie zasłoniętych oczu ----------
 // Prawdziwe oko ma ciemną źrenicę/rzęsy; dłoń, kartka czy rękaw na oku są jednolite, mniej więcej jasności skóry.
-const probe = document.createElement("canvas");
-probe.width = probe.height = 12;
-const pc = probe.getContext("2d", { willReadFrequently: true });
 function sampleLuma(x, y, r) {
-  r = Math.max(2, r);
-  pc.clearRect(0, 0, 12, 12);
-  pc.drawImage(video, x - r, y - r, 2 * r, 2 * r, 0, 0, 12, 12);
-  const d = pc.getImageData(0, 0, 12, 12).data, out = [];
-  for (let i = 0; i < d.length; i += 4) if (d[i + 3]) out.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+  r = Math.max(2, Math.round(r));
+  const x0 = Math.round(x - r), y0 = Math.round(y - r);
+  const d = frc.getImageData(x0, y0, 2 * r, 2 * r).data, out = [];
+  const step = Math.max(1, Math.floor(r / 6)) * 4;   // wystarczy co któryś piksel
+  for (let i = 0; i < d.length; i += step) if (d[i + 3]) out.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
   return out.sort((a, b) => a - b);
 }
 const pct = (arr, p) => arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : 0;
@@ -285,7 +287,8 @@ function updateTracking(now, w, h, newFace) {
     if (eyeAlpha[n] < 0.003) eyeAlpha[n] = 0;
   });
   if (!visible && eyeAlpha[0] === 0 && eyeAlpha[1] === 0) resetSmoothing();
-  window.__oczy = { faceAge: Math.round(now - lastSeen), handModel: !!handLandmarker, eyeAlpha: [...eyeAlpha], covered: [...covered], darkRatio: [...darkRatio], hands: hands.length };
+  const lagPx = rawFace && smoothed[468] ? Math.hypot((smoothed[468].x - rawFace[468].x) * w, (smoothed[468].y - rawFace[468].y) * h) : 0;
+  window.__oczy = { lagPx, faceAge: Math.round(now - lastSeen), handModel: !!handLandmarker, eyeAlpha: [...eyeAlpha], covered: [...covered], darkRatio: [...darkRatio], hands: hands.length };
 }
 
 function setStatus(html) {
@@ -324,8 +327,8 @@ async function startCamera(deviceId) {
   stream = await navigator.mediaDevices.getUserMedia({ video: video_c, audio: false });
   video.srcObject = stream;
   await video.play();
-  out.width = fx.width = video.videoWidth;
-  out.height = fx.height = video.videoHeight;
+  out.width = fx.width = frameC.width = video.videoWidth;
+  out.height = fx.height = frameC.height = video.videoHeight;
   lastVideoTime = -1;
   rawFace = null;
   resetSmoothing();
@@ -334,15 +337,6 @@ async function startCamera(deviceId) {
 }
 
 // ---------- efekt ----------
-function eyePath(c, lm, idx, w, h) {
-  c.beginPath();
-  idx.forEach((i, k) => {
-    const x = lm[i].x * w, y = lm[i].y * h;
-    k ? c.lineTo(x, y) : c.moveTo(x, y);
-  });
-  c.closePath();
-}
-
 function drawHandMask(c) {
   c.globalCompositeOperation = "destination-out";
   c.globalAlpha = 1;
@@ -359,121 +353,186 @@ function drawHandMask(c) {
   }
 }
 
-function drawEffect(lm, w, h, alpha) {
-  const strength = +ui.strength.value;
-  const irisAmt = +ui.iris.value;
-  const glowAmt = +ui.glow.value;
-  if (strength <= 0 && glowAmt <= 0) return;
+// Tekstura tęczówki: promieniste włókna, losowane raz dla każdego oka.
+const TEX = 360;
+function makeIrisTexture() {
+  const raw = Array.from({ length: TEX }, () => Math.random());
+  const fib = new Float32Array(TEX), phase = new Float32Array(TEX);
+  let ph = Math.random() * 6;
+  for (let i = 0; i < TEX; i++) {
+    const a = raw[i], b = raw[(i + 1) % TEX], c = raw[(i + TEX - 1) % TEX];
+    fib[i] = 0.7 + 0.6 * (a * 0.5 + b * 0.25 + c * 0.25);
+    ph += (Math.random() - 0.5) * 0.6; phase[i] = ph;
+  }
+  return { fib, phase };
+}
+const irisTex = [makeIrisTexture(), makeIrisTexture()];
 
-  const base = hexToRgb(ui.color.value);
+function eyeGeometry(e, w, h) {
+  const P = (i) => [smoothed[i].x * w, smoothed[i].y * h];
+  const pts = e.contour.map(P);
+  const eyeW = Math.hypot(pts[0][0] - pts[8][0], pts[0][1] - pts[8][1]);
+  const [icx, icy] = P(e.iris[0]);
+  let ir = 0;
+  for (let k = 1; k < 5; k++) { const [x, y] = P(e.iris[k]); ir += Math.hypot(x - icx, y - icy); }
+  ir /= 4;
+  if (!(ir > 1) || ir > eyeW * 0.4) ir = eyeW * 0.23;
+  return { pts, eyeW, icx, icy, ir: ir * 1.05 };
+}
 
-  // Wymiary oczu i obszar roboczy (żeby nie przetwarzać całej klatki).
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, eyeW = 0;
-  for (const e of EYES) {
-    const a = lm[e.contour[0]], b = lm[e.contour[8]];
-    eyeW = Math.max(eyeW, Math.hypot((a.x - b.x) * w, (a.y - b.y) * h));
-    for (const i of e.contour) {
-      minX = Math.min(minX, lm[i].x * w); maxX = Math.max(maxX, lm[i].x * w);
-      minY = Math.min(minY, lm[i].y * h); maxY = Math.max(maxY, lm[i].y * h);
+// Przelicza kolor każdego piksela oka: granatowe białko, świecąca tęczówka z włóknami,
+// ciemna źrenica i zachowane odblaski światła.
+function processEye(e, n, w, h, base, strength, irisAmt) {
+  const amount = eyeAlpha[n] * strength;
+  if (amount <= 0.002) return;
+  const { pts, eyeW, icx, icy, ir } = eyeGeometry(e, w, h);
+  if (eyeW < 6) return;
+  const feather = Math.max(1, eyeW * 0.04);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of pts) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+  const pad = feather * 3 + 2;
+  const rx = Math.max(0, Math.floor(minX - pad)), ry = Math.max(0, Math.floor(minY - pad));
+  const rw = Math.min(w, Math.ceil(maxX + pad)) - rx, rh = Math.min(h, Math.ceil(maxY + pad)) - ry;
+  if (rw < 2 || rh < 2) return;
+
+  // Maska oka (miękka krawędź), z wyciętą dłonią, jeśli zasłania oko.
+  if (maskC.width < rw || maskC.height < rh) { maskC.width = Math.max(maskC.width, rw); maskC.height = Math.max(maskC.height, rh); }
+  mkc.save();
+  mkc.clearRect(0, 0, maskC.width, maskC.height);
+  mkc.translate(-rx, -ry);
+  mkc.filter = `blur(${feather}px)`;
+  mkc.fillStyle = "#fff";
+  mkc.beginPath();
+  pts.forEach(([x, y], k) => (k ? mkc.lineTo(x, y) : mkc.moveTo(x, y)));
+  mkc.closePath(); mkc.fill();
+  if (ui.cover.checked && hands.length) drawHandMask(mkc);
+  mkc.restore();
+  const mask = mkc.getImageData(0, 0, rw, rh).data;
+  const img = frc.getImageData(rx, ry, rw, rh), d = img.data;
+
+  const sclera = [base[0] * 0.36 + 6, base[1] * 0.36 + 10, base[2] * 0.42 + 14];
+  const iris = lighten(base, 0.2);
+  const pupil = [base[0] * 0.06 + 3, base[1] * 0.06 + 5, base[2] * 0.08 + 10];
+  const irisGain = 0.55 + 0.9 * irisAmt;
+  const roll = Math.atan2(head.vy, head.vx);
+  const { fib, phase } = irisTex[n];
+
+  for (let y = 0; y < rh; y++) {
+    for (let x = 0; x < rw; x++) {
+      const i = (y * rw + x) * 4;
+      const m = (mask[i + 3] / 255) * amount;
+      if (m < 0.004) continue;
+      const R = d[i], G = d[i + 1], B = d[i + 2];
+      const L = (0.299 * R + 0.587 * G + 0.114 * B) / 255;
+      const px = rx + x + 0.5 - icx, py = ry + y + 0.5 - icy;
+      const dn = Math.hypot(px, py) / ir;   // 1 = brzeg tęczówki
+
+      // Białko: granat, ciemniejący w stronę kącików, z ciemną obwódką przy tęczówce.
+      let k = (0.35 + 0.95 * L) * (1 - 0.55 * smoothstep(1.1, 2.8, dn)) * (1 - 0.45 * Math.exp(-((dn - 1.04) ** 2) / 0.006));
+      let oR = sclera[0] * k, oG = sclera[1] * k, oB = sclera[2] * k;
+
+      // Tęczówka: jasna, nasycona, z włóknami i jaśniejszym pierścieniem przy źrenicy.
+      const wI = smoothstep(1.06, 0.93, dn);
+      if (wI > 0) {
+        let ang = (Math.atan2(py, px) - roll) / (2 * Math.PI); ang -= Math.floor(ang);
+        const fa = ang * TEX, i0 = fa | 0, f = fa - i0, i1 = (i0 + 1) % TEX;
+        const fibre = fib[i0] * (1 - f) + fib[i1] * f;
+        const crypt = 1 + 0.12 * Math.sin(dn * 16 + phase[i0]);
+        const collar = 1 + 0.4 * Math.exp(-((dn - 0.56) ** 2) / 0.01);
+        const limbus = 1 - 0.55 * smoothstep(0.72, 1.0, dn);
+        const v = (0.45 + 0.75 * L) * fibre * crypt * collar * limbus * irisGain;
+        oR += (iris[0] * v - oR) * wI; oG += (iris[1] * v - oG) * wI; oB += (iris[2] * v - oB) * wI;
+      }
+
+      // Źrenica: prawie czarna.
+      const wP = smoothstep(0.47, 0.37, dn);
+      if (wP > 0) {
+        const v = 0.6 + 0.8 * L;
+        oR += (pupil[0] * v - oR) * wP; oG += (pupil[1] * v - oG) * wP; oB += (pupil[2] * v - oB) * wP;
+      }
+
+      // Odblaski światła na tęczówce i źrenicy zostają jasne.
+      const spec = smoothstep(0.58, 0.88, L) * smoothstep(0.98, 0.85, dn) * 0.9;
+      if (spec > 0) {
+        oR += (R * 0.75 + 30 - oR) * spec; oG += (G * 0.85 + 30 - oG) * spec; oB += (Math.max(B, 220) - oB) * spec;
+      }
+
+      d[i] = R + (oR - R) * m;
+      d[i + 1] = G + (oG - G) * m;
+      d[i + 2] = B + (oB - B) * m;
     }
   }
-  if (eyeW < 4) return;
-  const pad = eyeW * 0.6;
+  ctx.putImageData(img, rx, ry);
+}
+
+// Delikatna poświata dookoła oczu (bez rozjaśniania samego oka).
+function drawGlow(w, h, base, glowAmt) {
+  if (glowAmt <= 0) return;
+  const geo = EYES.map((e) => eyeGeometry(e, w, h));
+  const eyeW = Math.max(geo[0].eyeW, geo[1].eyeW);
+  if (eyeW < 6) return;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const g of geo) for (const [x, y] of g.pts) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+  const pad = eyeW * 0.9;
   const rx = Math.max(0, Math.floor(minX - pad)), ry = Math.max(0, Math.floor(minY - pad));
   const rw = Math.min(w, Math.ceil(maxX + pad)) - rx, rh = Math.min(h, Math.ceil(maxY + pad)) - ry;
   if (rw <= 0 || rh <= 0) return;
-
-  const feather = Math.max(1, eyeW * 0.05);
-
-  // Pomocnik: rysuje warstwę na fx i nakłada ją na obraz wybranym trybem mieszania.
-  const layer = (blur, mode, alpha, paint) => {
-    if (alpha <= 0) return;
-    fxc.save();
-    fxc.clearRect(rx, ry, rw, rh);
-    fxc.filter = blur > 0 ? `blur(${blur}px)` : "none";
-    paint(fxc);
-    if (ui.cover.checked && hands.length) drawHandMask(fxc);   // palce przed okiem nie robią się niebieskie
-    fxc.restore();
-    ctx.save();
-    ctx.globalCompositeOperation = mode;
-    ctx.globalAlpha = Math.min(1, alpha);
-    ctx.drawImage(fx, rx, ry, rw, rh, rx, ry, rw, rh);
-    ctx.restore();
-  };
-  const fillEyes = (c, style) => {
-    c.fillStyle = style;
-    EYES.forEach((e, n) => {
-      if (!alpha[n]) return;
-      c.globalAlpha = alpha[n];
-      eyePath(c, lm, e.contour, w, h); c.fill();
-    });
-  };
-
-  // 1) Białka -> głęboki niebieski (mnożenie przyciemnia białe do koloru).
-  layer(feather, "multiply", strength, (c) => fillEyes(c, rgb(base, 0.9)));
-
-  // 2) Pełne nasycenie barwą przy zachowaniu jasności (odblaski, cienie, rzęsy zostają).
-  layer(feather, "color", strength, (c) => fillEyes(c, rgb(base)));
-
-  // 3) Świecąca tęczówka – jaśniejszy pierścień, źrenica zostaje ciemna.
-  layer(feather * 0.6, "screen", strength * irisAmt, (c) => {
-    EYES.forEach((e, n) => {
-      if (!alpha[n]) return;
-      c.globalAlpha = alpha[n];
-      const ctr = lm[e.iris[0]];
-      const cx = ctr.x * w, cy = ctr.y * h;
-      let r = 0;
-      for (let k = 1; k < 5; k++) r += Math.hypot((lm[e.iris[k]].x - ctr.x) * w, (lm[e.iris[k]].y - ctr.y) * h);
-      r /= 4;
-      if (!(r > 1)) return;
-      c.save();
-      eyePath(c, lm, e.contour, w, h);
-      c.clip();
-      const g = c.createRadialGradient(cx, cy, 0, cx, cy, r * 1.15);
-      const bright = lighten(base, 0.55);
-      g.addColorStop(0, "rgba(0,0,0,0)");
-      g.addColorStop(0.35, "rgba(0,0,0,0)");
-      g.addColorStop(0.55, rgb(bright));
-      g.addColorStop(0.9, rgb(lighten(base, 0.3)));
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      c.fillStyle = g;
-      c.fillRect(cx - r * 1.2, cy - r * 1.2, r * 2.4, r * 2.4);
-      c.restore();
-    });
+  fxc.save();
+  fxc.clearRect(rx, ry, rw, rh);
+  fxc.filter = `blur(${eyeW * 0.22}px)`;
+  fxc.fillStyle = rgb(base);
+  geo.forEach((g, n) => {
+    if (!eyeAlpha[n]) return;
+    fxc.globalAlpha = eyeAlpha[n];
+    fxc.beginPath(); g.pts.forEach(([x, y], k) => (k ? fxc.lineTo(x, y) : fxc.moveTo(x, y))); fxc.closePath(); fxc.fill();
   });
+  fxc.globalAlpha = 1;
+  fxc.globalCompositeOperation = "destination-out";
+  fxc.filter = `blur(${Math.max(1, eyeW * 0.04)}px)`;
+  geo.forEach((g) => { fxc.beginPath(); g.pts.forEach(([x, y], k) => (k ? fxc.lineTo(x, y) : fxc.moveTo(x, y))); fxc.closePath(); fxc.fill(); });
+  if (ui.cover.checked && hands.length) drawHandMask(fxc);
+  fxc.restore();
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  ctx.globalAlpha = Math.min(1, glowAmt);
+  ctx.drawImage(fx, rx, ry, rw, rh, rx, ry, rw, rh);
+  ctx.restore();
+}
 
-  // 4) Delikatna poświata wokół oczu.
-  layer(eyeW * 0.22, "screen", glowAmt, (c) => fillEyes(c, rgb(base)));
+function render(w, h) {
+  ctx.drawImage(frameC, 0, 0);
+  if (!(eyeAlpha[0] || eyeAlpha[1]) || !head.vx) return;
+  const base = hexToRgb(ui.color.value);
+  const strength = +ui.strength.value;
+  EYES.forEach((e, n) => processEye(e, n, w, h, base, strength, +ui.iris.value));
+  drawGlow(w, h, base, +ui.glow.value * Math.max(eyeAlpha[0], eyeAlpha[1]));
 }
 
 // ---------- pętla ----------
 function frame() {
-  if (video.readyState >= 2 && out.width) {
+  if (video.readyState >= 2 && out.width && video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    videoFrameNo++;
     const w = out.width, h = out.height;
+    frc.drawImage(video, 0, 0, w, h);
+    const now = performance.now();
     let newFace = false;
-    if (landmarker && video.currentTime !== lastVideoTime) {
-      lastVideoTime = video.currentTime;
-      videoFrameNo++;
-      const now = performance.now();
+    if (landmarker) {
       try {
-        const lm = (landmarker.detectForVideo(video, now).faceLandmarks || [])[0];
+        const lm = (landmarker.detectForVideo(frameC, now).faceLandmarks || [])[0];
         if (lm && lm.length >= 478) { rawFace = lm; lastSeen = now; newFace = true; }
       } catch (e) { console.warn(e); }
-      // Dłonie sprawdzamy co drugą klatkę i tylko gdy jest twarz – oszczędza to moc komputera.
-      if (handLandmarker && ui.cover.checked && rawFace && videoFrameNo % 2 === 0) {
-        try {
-          const r = handLandmarker.detectForVideo(video, now);
-          hands = (r.landmarks || []).map((hl) => hl.map((p) => [p.x * w, p.y * h]));
-          handsSeen = now;
-        } catch (e) { console.warn(e); }
-      }
     }
-    updateTracking(performance.now(), w, h, newFace);
-    ctx.save();
-    if (ui.mirror.checked) ctx.setTransform(-1, 0, 0, 1, w, 0);
-    ctx.drawImage(video, 0, 0, w, h);
-    if (eyeAlpha[0] || eyeAlpha[1]) drawEffect(smoothed, w, h, eyeAlpha);
-    ctx.restore();
+    // Dłonie sprawdzamy co drugą klatkę i tylko gdy jest twarz – oszczędza to moc komputera.
+    if (handLandmarker && ui.cover.checked && rawFace && videoFrameNo % 2 === 0) {
+      try {
+        const r = handLandmarker.detectForVideo(frameC, now);
+        hands = (r.landmarks || []).map((hl) => hl.map((p) => [p.x * w, p.y * h]));
+        handsSeen = now;
+      } catch (e) { console.warn(e); }
+    }
+    updateTracking(now, w, h, newFace);
+    render(w, h);
   }
   requestAnimationFrame(frame);
 }
@@ -532,8 +591,17 @@ $("camera").addEventListener("change", (e) => startCamera(e.target.value).catch(
   console.error(err); setStatus("Nie można włączyć tej kamery.");
 }));
 
+const applyMirror = () => { out.style.transform = ui.mirror.checked ? "scaleX(-1)" : ""; };
+ui.mirror.addEventListener("change", applyMirror);
+applyMirror();
+
 $("snap").addEventListener("click", () => {
-  out.toBlob((blob) => {
+  const shot = document.createElement("canvas");
+  shot.width = out.width; shot.height = out.height;
+  const sc = shot.getContext("2d");
+  if (ui.mirror.checked) sc.setTransform(-1, 0, 0, 1, out.width, 0);
+  sc.drawImage(out, 0, 0);
+  shot.toBlob((blob) => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `oczy-ibadu-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
