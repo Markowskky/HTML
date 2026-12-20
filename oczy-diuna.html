@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oczy Ibadu – efekt kamery</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b0d12; color: #e6e9ef;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #app { display: flex; height: 100%; }
+  .stage { flex: 1; position: relative; display: flex; align-items: center; justify-content: center;
+    background: #000; overflow: hidden; }
+  canvas#out { max-width: 100%; max-height: 100%; display: block; }
+  #status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; font-size: 18px; color: #9fb4ff; pointer-events: none; }
+  #status.hidden { display: none; }
+  #status button { pointer-events: auto; }
+  aside { width: 280px; padding: 20px; background: #141821; border-left: 1px solid #222937;
+    overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
+  aside.hidden { display: none; }
+  h1 { font-size: 18px; margin: 0; color: #6fa8ff; letter-spacing: .5px; }
+  .hint { font-size: 12px; color: #8b93a5; line-height: 1.45; margin: 0; }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #c3c9d6; }
+  label.row { flex-direction: row; align-items: center; gap: 8px; }
+  input[type=range] { width: 100%; accent-color: #3d7bff; }
+  input[type=color] { width: 100%; height: 32px; border: 0; padding: 0; background: none; cursor: pointer; }
+  select { background: #0f131b; color: #e6e9ef; border: 1px solid #2a3243; border-radius: 6px; padding: 6px; }
+  button { background: #2457d6; color: #fff; border: 0; border-radius: 8px; padding: 10px 12px;
+    font-size: 14px; cursor: pointer; }
+  button:hover { background: #2f66ee; }
+  button.secondary { background: #262d3b; }
+  button.secondary:hover { background: #313a4c; }
+  .buttons { display: grid; gap: 8px; }
+  details { font-size: 12px; color: #8b93a5; line-height: 1.5; }
+  summary { cursor: pointer; color: #c3c9d6; font-size: 13px; }
+  kbd { background: #262d3b; border-radius: 4px; padding: 1px 5px; font-size: 11px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="stage">
+    <video id="video" playsinline muted style="display:none"></video>
+    <canvas id="out"></canvas>
+    <div id="status">Ładowanie modelu twarzy…</div>
+  </div>
+
+  <aside id="panel">
+    <h1>Oczy Ibadu</h1>
+    <p class="hint">Całe oczy na niebiesko, jak u Fremenów. Działa na żywo z kamerki, nic nie jest wysyłane do internetu.</p>
+
+    <label>Kamera
+      <select id="camera"></select>
+    </label>
+
+    <label>Siła efektu <input id="strength" type="range" min="0" max="1" step="0.01" value="0.9"></label>
+    <label>Kolor <input id="color" type="color" value="#1f5bff"></label>
+    <label>Jasność tęczówki <input id="iris" type="range" min="0" max="1" step="0.01" value="0.6"></label>
+    <label>Poświata <input id="glow" type="range" min="0" max="1" step="0.01" value="0.25"></label>
+    <label class="row"><input id="mirror" type="checkbox" checked> Odbicie lustrzane</label>
+
+    <div class="buttons">
+      <button id="snap">📸 Zrób zdjęcie</button>
+      <button id="hide" class="secondary">Ukryj panel (<kbd>H</kbd>)</button>
+      <button id="full" class="secondary">Pełny ekran (<kbd>F</kbd>)</button>
+    </div>
+
+    <details>
+      <summary>Jak użyć na Discordzie / Zoomie / Teams?</summary>
+      <ol style="padding-left:18px;margin:8px 0 0">
+        <li>Zainstaluj darmowy <b>OBS Studio</b>.</li>
+        <li>W OBS dodaj źródło <b>Przechwytywanie okna</b> i wybierz okno przeglądarki z tą stroną (najlepiej ukryj panel klawiszem <kbd>H</kbd>).</li>
+        <li>Kliknij <b>Uruchom wirtualną kamerę</b>.</li>
+        <li>W Discordzie/Zoomie wybierz kamerę <b>OBS Virtual Camera</b>.</li>
+      </ol>
+    </details>
+  </aside>
+</div>
+
+<script type="module">
+import { FaceLandmarker, FilesetResolver }
+  from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs";
+
+const WASM_URL  = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
+const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+
+// Kontury powiek (od kącika zewnętrznego dookoła) i punkty tęczówek z modelu MediaPipe Face Mesh.
+const EYES = [
+  { contour: [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246],
+    iris: [468, 469, 470, 471, 472] },
+  { contour: [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466],
+    iris: [473, 474, 475, 476, 477] },
+];
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), out = $("out"), statusEl = $("status");
+const ctx = out.getContext("2d");
+const fx = document.createElement("canvas");
+const fxc = fx.getContext("2d");
+
+const ui = {
+  strength: $("strength"), color: $("color"), iris: $("iris"), glow: $("glow"), mirror: $("mirror"),
+};
+
+let landmarker = null;
+let stream = null;
+let lastVideoTime = -1;
+let faces = [];
+
+function setStatus(html) {
+  statusEl.innerHTML = html || "";
+  statusEl.classList.toggle("hidden", !html);
+}
+
+// ---------- kolory ----------
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function rgb(c, k = 1) {
+  return `rgb(${c.map((v) => Math.max(0, Math.min(255, Math.round(v * k)))).join(",")})`;
+}
+function lighten(c, t) { return c.map((v) => v + (255 - v) * t); }
+
+// ---------- kamera ----------
+async function listCameras(selectedId) {
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+  const sel = $("camera");
+  sel.innerHTML = "";
+  devices.forEach((d, i) => {
+    const o = document.createElement("option");
+    o.value = d.deviceId;
+    o.textContent = d.label || `Kamera ${i + 1}`;
+    if (d.deviceId === selectedId) o.selected = true;
+    sel.appendChild(o);
+  });
+}
+
+async function startCamera(deviceId) {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  const video_c = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  if (deviceId) video_c.deviceId = { exact: deviceId };
+  stream = await navigator.mediaDevices.getUserMedia({ video: video_c, audio: false });
+  video.srcObject = stream;
+  await video.play();
+  out.width = fx.width = video.videoWidth;
+  out.height = fx.height = video.videoHeight;
+  lastVideoTime = -1;
+  const id = stream.getVideoTracks()[0].getSettings().deviceId;
+  await listCameras(id);
+}
+
+// ---------- efekt ----------
+function eyePath(c, lm, idx, w, h) {
+  c.beginPath();
+  idx.forEach((i, k) => {
+    const x = lm[i].x * w, y = lm[i].y * h;
+    k ? c.lineTo(x, y) : c.moveTo(x, y);
+  });
+  c.closePath();
+}
+
+function drawEffect(lm, w, h) {
+  const strength = +ui.strength.value;
+  const irisAmt = +ui.iris.value;
+  const glowAmt = +ui.glow.value;
+  if (strength <= 0 && glowAmt <= 0) return;
+
+  const base = hexToRgb(ui.color.value);
+
+  // Wymiary oczu i obszar roboczy (żeby nie przetwarzać całej klatki).
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, eyeW = 0;
+  for (const e of EYES) {
+    const a = lm[e.contour[0]], b = lm[e.contour[8]];
+    eyeW = Math.max(eyeW, Math.hypot((a.x - b.x) * w, (a.y - b.y) * h));
+    for (const i of e.contour) {
+      minX = Math.min(minX, lm[i].x * w); maxX = Math.max(maxX, lm[i].x * w);
+      minY = Math.min(minY, lm[i].y * h); maxY = Math.max(maxY, lm[i].y * h);
+    }
+  }
+  if (eyeW < 4) return;
+  const pad = eyeW * 0.6;
+  const rx = Math.max(0, Math.floor(minX - pad)), ry = Math.max(0, Math.floor(minY - pad));
+  const rw = Math.min(w, Math.ceil(maxX + pad)) - rx, rh = Math.min(h, Math.ceil(maxY + pad)) - ry;
+  if (rw <= 0 || rh <= 0) return;
+
+  const feather = Math.max(1, eyeW * 0.05);
+
+  // Pomocnik: rysuje warstwę na fx i nakłada ją na obraz wybranym trybem mieszania.
+  const layer = (blur, mode, alpha, paint) => {
+    if (alpha <= 0) return;
+    fxc.save();
+    fxc.clearRect(rx, ry, rw, rh);
+    fxc.filter = blur > 0 ? `blur(${blur}px)` : "none";
+    paint(fxc);
+    fxc.restore();
+    ctx.save();
+    ctx.globalCompositeOperation = mode;
+    ctx.globalAlpha = Math.min(1, alpha);
+    ctx.drawImage(fx, rx, ry, rw, rh, rx, ry, rw, rh);
+    ctx.restore();
+  };
+  const fillEyes = (c, style) => {
+    c.fillStyle = style;
+    for (const e of EYES) { eyePath(c, lm, e.contour, w, h); c.fill(); }
+  };
+
+  // 1) Białka -> głęboki niebieski (mnożenie przyciemnia białe do koloru).
+  layer(feather, "multiply", strength, (c) => fillEyes(c, rgb(base, 0.9)));
+
+  // 2) Pełne nasycenie barwą przy zachowaniu jasności (odblaski, cienie, rzęsy zostają).
+  layer(feather, "color", strength, (c) => fillEyes(c, rgb(base)));
+
+  // 3) Świecąca tęczówka – jaśniejszy pierścień, źrenica zostaje ciemna.
+  layer(feather * 0.6, "screen", strength * irisAmt, (c) => {
+    for (const e of EYES) {
+      const ctr = lm[e.iris[0]];
+      const cx = ctr.x * w, cy = ctr.y * h;
+      let r = 0;
+      for (let k = 1; k < 5; k++) r += Math.hypot((lm[e.iris[k]].x - ctr.x) * w, (lm[e.iris[k]].y - ctr.y) * h);
+      r /= 4;
+      if (!(r > 1)) continue;
+      c.save();
+      eyePath(c, lm, e.contour, w, h);
+      c.clip();
+      const g = c.createRadialGradient(cx, cy, 0, cx, cy, r * 1.15);
+      const bright = lighten(base, 0.55);
+      g.addColorStop(0, "rgba(0,0,0,0)");
+      g.addColorStop(0.35, "rgba(0,0,0,0)");
+      g.addColorStop(0.55, rgb(bright));
+      g.addColorStop(0.9, rgb(lighten(base, 0.3)));
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      c.fillStyle = g;
+      c.fillRect(cx - r * 1.2, cy - r * 1.2, r * 2.4, r * 2.4);
+      c.restore();
+    }
+  });
+
+  // 4) Delikatna poświata wokół oczu.
+  layer(eyeW * 0.22, "screen", glowAmt, (c) => fillEyes(c, rgb(base)));
+}
+
+// ---------- pętla ----------
+function frame() {
+  if (video.readyState >= 2 && out.width) {
+    const w = out.width, h = out.height;
+    if (landmarker && video.currentTime !== lastVideoTime) {
+      lastVideoTime = video.currentTime;
+      try {
+        faces = landmarker.detectForVideo(video, performance.now()).faceLandmarks || [];
+      } catch (e) { console.warn(e); }
+    }
+    ctx.save();
+    if (ui.mirror.checked) ctx.setTransform(-1, 0, 0, 1, w, 0);
+    ctx.drawImage(video, 0, 0, w, h);
+    for (const lm of faces) if (lm.length >= 478) drawEffect(lm, w, h);
+    ctx.restore();
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------- start ----------
+async function init() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setStatus("Ta przeglądarka nie obsługuje kamery. Użyj Chrome, Edge lub Firefoksa.");
+    return;
+  }
+  try {
+    setStatus("Ładowanie modelu twarzy…");
+    const files = await FilesetResolver.forVisionTasks(WASM_URL);
+    const opts = (delegate) => ({
+      baseOptions: { modelAssetPath: MODEL_URL, delegate },
+      runningMode: "VIDEO",
+      numFaces: 2,
+      outputFaceBlendshapes: false,
+    });
+    try {
+      landmarker = await FaceLandmarker.createFromOptions(files, opts("GPU"));
+    } catch {
+      landmarker = await FaceLandmarker.createFromOptions(files, opts("CPU"));
+    }
+  } catch (e) {
+    console.error(e);
+    setStatus("Nie udało się pobrać modelu. Sprawdź połączenie z internetem i odśwież stronę.");
+    return;
+  }
+  try {
+    setStatus("Zezwól przeglądarce na dostęp do kamery…");
+    await startCamera();
+    setStatus("");
+  } catch (e) {
+    console.error(e);
+    setStatus("Brak dostępu do kamery. Zezwól na kamerę w przeglądarce i odśwież stronę.");
+    return;
+  }
+  requestAnimationFrame(frame);
+}
+
+$("camera").addEventListener("change", (e) => startCamera(e.target.value).catch((err) => {
+  console.error(err); setStatus("Nie można włączyć tej kamery.");
+}));
+
+$("snap").addEventListener("click", () => {
+  out.toBlob((blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `oczy-ibadu-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }, "image/png");
+});
+
+const togglePanel = () => $("panel").classList.toggle("hidden");
+const toggleFull = () => document.fullscreenElement
+  ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+$("hide").addEventListener("click", togglePanel);
+$("full").addEventListener("click", toggleFull);
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if (e.key === "h" || e.key === "H") togglePanel();
+  if (e.key === "f" || e.key === "F") toggleFull();
+});
+
+init();
+</script>
+</body>
+</html>
