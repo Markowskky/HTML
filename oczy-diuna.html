@@ -58,6 +58,7 @@
     <label>Jasność tęczówki <input id="iris" type="range" min="0" max="1" step="0.01" value="0.6"></label>
     <label>Poświata <input id="glow" type="range" min="0" max="1" step="0.01" value="0.25"></label>
     <label>Wygładzanie (mniej migotania) <input id="smooth" type="range" min="0" max="1" step="0.01" value="0.7"></label>
+    <label class="row"><input id="cover" type="checkbox" checked> Wykrywaj zakrywanie oczu</label>
     <label class="row"><input id="mirror" type="checkbox" checked> Odbicie lustrzane</label>
 
     <div class="buttons">
@@ -67,10 +68,20 @@
     </div>
 
     <details>
-      <summary>Jak użyć na Discordzie / Zoomie / Teams?</summary>
+      <summary>Jak ustawić w Streamlabs?</summary>
       <ol style="padding-left:18px;margin:8px 0 0">
-        <li>Zainstaluj darmowy <b>OBS Studio</b>.</li>
-        <li>W OBS dodaj źródło <b>Przechwytywanie okna</b> i wybierz okno przeglądarki z tą stroną (najlepiej ukryj panel klawiszem <kbd>H</kbd>).</li>
+        <li>Ukryj ten panel klawiszem <kbd>H</kbd>. Okna przeglądarki <b>nie minimalizuj</b>.</li>
+        <li>W Streamlabs Desktop w scenie kliknij <b>+</b> → <b>Window Capture</b> (Przechwytywanie okna) i wybierz okno przeglądarki z tą stroną.</li>
+        <li>Jeśli obraz jest czarny, w ustawieniach źródła zmień <b>Capture Method</b> na <b>Windows 10 (1903 and up)</b>.</li>
+        <li>Pasek przeglądarki utnij: przeciągnij krawędź źródła z wciśniętym <kbd>Alt</kbd>.</li>
+        <li>Zwykłej kamerki nie dodawaj do sceny – używa jej już przeglądarka.</li>
+        <li>Na Discorda: w Streamlabs <b>Settings</b> → <b>Virtual Webcam</b> → zainstaluj i uruchom, a w Discordzie wybierz kamerę <b>Streamlabs Virtual Webcam</b>. Wtedy wyłącz tu „Odbicie lustrzane”.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Jak ustawić w OBS?</summary>
+      <ol style="padding-left:18px;margin:8px 0 0">
+        <li>W OBS dodaj źródło <b>Przechwytywanie okna</b> i wybierz okno przeglądarki z tą stroną (ukryj panel klawiszem <kbd>H</kbd>).</li>
         <li>Kliknij <b>Uruchom wirtualną kamerę</b>.</li>
         <li>W Discordzie/Zoomie wybierz kamerę <b>OBS Virtual Camera</b>.</li>
       </ol>
@@ -79,11 +90,17 @@
 </div>
 
 <script type="module">
-import { FaceLandmarker, FilesetResolver }
+import { FaceLandmarker, HandLandmarker, FilesetResolver }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs";
 
 const WASM_URL  = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
 const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const HAND_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+
+// Kości dłoni (pary punktów) i obrys śródręcza – do wycinania dłoni z efektu.
+const HAND_BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const PALM = [0, 1, 5, 9, 13, 17];
 
 // Kontury powiek (od kącika zewnętrznego dookoła) i punkty tęczówek z modelu MediaPipe Face Mesh.
 const EYES = [
@@ -101,17 +118,19 @@ const fxc = fx.getContext("2d");
 
 const ui = {
   strength: $("strength"), color: $("color"), iris: $("iris"), glow: $("glow"), mirror: $("mirror"),
-  smooth: $("smooth"),
+  smooth: $("smooth"), cover: $("cover"),
 };
 
-let landmarker = null;
+let landmarker = null, handLandmarker = null;
 let stream = null;
-let lastVideoTime = -1;
-let rawFace = null;      // ostatni wynik modelu (punkty 0..1)
+let lastVideoTime = -1, videoFrameNo = 0;
+let rawFace = null;      // ostatni wynik modelu twarzy (punkty 0..1)
 let lastSeen = -1e9;     // kiedy ostatnio wykryto twarz (ms)
+let hands = [];          // wykryte dłonie (punkty w pikselach)
+let handsSeen = -1e9;
 
 // ---------- wygładzanie (filtr One Euro) ----------
-// Tłumi drobne drgania punktów, a przy szybkim ruchu głowy prawie nie opóźnia.
+// Tłumi drobne drgania, a przy szybkim ruchu prawie nie opóźnia.
 class OneEuro {
   constructor() { this.x = null; this.dx = 0; this.t = 0; }
   static a(cutoff, dt) { const r = 2 * Math.PI * cutoff * dt; return r / (r + 1); }
@@ -124,51 +143,149 @@ class OneEuro {
     this.x += OneEuro.a(cutoff, dt) * (x - this.x);
     return this.x;
   }
+  reset() { this.x = null; this.dx = 0; }
 }
+
+// Śledzenie dwuetapowe:
+//  1) położenie, obrót i skala głowy (średnia z kącików oczu) – wygładzane lekko, więc efekt nadąża za ruchem,
+//  2) kształt oka względem głowy – wygładzany mocno, więc nie drga.
+const ANCHOR_L = [33, 133], ANCHOR_R = [263, 362];
 const TRACKED = [...new Set(EYES.flatMap((e) => [...e.contour, ...e.iris]))];
-const filters = new Map(TRACKED.map((i) => [i, [new OneEuro(), new OneEuro()]]));
+const localF = new Map(TRACKED.map((i) => [i, [new OneEuro(), new OneEuro()]]));
+const headF = [new OneEuro(), new OneEuro(), new OneEuro(), new OneEuro()];
 const smoothed = [];                 // wygładzone punkty (rzadka tablica, współrzędne 0..1)
+const head = { cx: 0, cy: 0, vx: 0, vy: 0 };
 const eyeAlpha = [0, 0];             // płynna widoczność efektu dla każdego oka
+const covered = [0, 0];              // jak bardzo oko jest zasłonięte (0..1)
+const darkRatio = [0, 0];
 let lastFrameT = 0;
 
 function resetSmoothing() {
-  for (const f of filters.values()) { f[0].x = null; f[1].x = null; }
-  eyeAlpha[0] = eyeAlpha[1] = 0;
+  for (const f of localF.values()) { f[0].reset(); f[1].reset(); }
+  headF.forEach((f) => f.reset());
+  eyeAlpha[0] = eyeAlpha[1] = covered[0] = covered[1] = 0;
 }
 
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-function updateTracking(now, w, h) {
+function updateHeadAndEyes(t, w, h) {
+  const sm = +ui.smooth.value;
+  const P = (i) => [rawFace[i].x * w, rawFace[i].y * h];
+  const avg = (ids) => { let x = 0, y = 0; for (const i of ids) { const p = P(i); x += p[0]; y += p[1]; } return [x / ids.length, y / ids.length]; };
+  const L = avg(ANCHOR_L), R = avg(ANCHOR_R);
+  const gMin = 3 * Math.pow(0.08, sm), gBeta = 0.04;
+  const cx = headF[0].filter((L[0] + R[0]) / 2, t, gMin, gBeta);
+  const cy = headF[1].filter((L[1] + R[1]) / 2, t, gMin, gBeta);
+  const vx = headF[2].filter(R[0] - L[0], t, gMin, gBeta);
+  const vy = headF[3].filter(R[1] - L[1], t, gMin, gBeta);
+  const s2 = vx * vx + vy * vy;
+  if (s2 < 1) return;
+  Object.assign(head, { cx, cy, vx, vy });
+
+  const lMin = 4 * Math.pow(0.04, sm), lBeta = 2;
+  for (const i of TRACKED) {
+    const [px, py] = P(i);
+    const dx = px - cx, dy = py - cy;
+    const f = localF.get(i);
+    const u = f[0].filter((dx * vx + dy * vy) / s2, t, lMin, lBeta);    // wzdłuż linii oczu
+    const q = f[1].filter((-dx * vy + dy * vx) / s2, t, lMin, lBeta);   // w poprzek
+    smoothed[i] = { x: (cx + u * vx - q * vy) / w, y: (cy + u * vy + q * vx) / h };
+  }
+}
+
+// ---------- wykrywanie zasłoniętych oczu ----------
+// Prawdziwe oko ma ciemną źrenicę/rzęsy; dłoń, kartka czy rękaw na oku są jednolite, mniej więcej jasności skóry.
+const probe = document.createElement("canvas");
+probe.width = probe.height = 12;
+const pc = probe.getContext("2d", { willReadFrequently: true });
+function sampleLuma(x, y, r) {
+  r = Math.max(2, r);
+  pc.clearRect(0, 0, 12, 12);
+  pc.drawImage(video, x - r, y - r, 2 * r, 2 * r, 0, 0, 12, 12);
+  const d = pc.getImageData(0, 0, 12, 12).data, out = [];
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3]) out.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+  return out.sort((a, b) => a - b);
+}
+const pct = (arr, p) => arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : 0;
+
+function eyeDarkness(e, w, h) {
+  const s = Math.hypot(head.vx, head.vy);
+  const nx = -head.vy / s, ny = head.vx / s;                 // kierunek „w dół twarzy”
+  const p = (i) => [smoothed[i].x * w, smoothed[i].y * h];
+  const [ax, ay] = p(e.contour[0]), [bx, by] = p(e.contour[8]);
+  const eyeW = Math.hypot(ax - bx, ay - by);
+  const [ix, iy] = p(e.iris[0]);
+  const iris = sampleLuma(ix, iy, eyeW * 0.22);
+  const ex = (ax + bx) / 2, ey = (ay + by) / 2;
+  const cheek = sampleLuma(ex + nx * eyeW * 0.95, ey + ny * eyeW * 0.95, eyeW * 0.25);
+  const nose = sampleLuma(head.cx + nx * eyeW * 0.15, head.cy + ny * eyeW * 0.15, eyeW * 0.15);
+  const ref = Math.max(pct(cheek, 0.5), pct(nose, 0.5), 25);
+  return pct(iris, 0.15) / ref;
+}
+
+function handCovers(e, w, h) {
+  if (!hands.length) return 0;
+  // Ile punktów oka leży pod dłonią (prosto: odległość od kości dłoni < szerokość palca).
+  const pts = [e.iris[0], ...e.contour.filter((_, k) => k % 2 === 0)].map((i) => [smoothed[i].x * w, smoothed[i].y * h]);
+  let best = 0;
+  for (const hand of hands) {
+    const fw = Math.hypot(hand[5][0] - hand[9][0], hand[5][1] - hand[9][1]) * 0.7 + 4;
+    let inside = 0;
+    for (const [x, y] of pts) {
+      let hit = pointInPoly(x, y, PALM.map((i) => hand[i]));
+      for (const [a, b] of HAND_BONES) { if (hit) break; hit = distToSeg(x, y, hand[a], hand[b]) < fw; }
+      if (hit) inside++;
+    }
+    best = Math.max(best, inside / pts.length);
+  }
+  return best;
+}
+function distToSeg(x, y, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+}
+function pointInPoly(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function updateTracking(now, w, h, newFace) {
   const t = now / 1000;
   const sm = +ui.smooth.value;
-  const minCutoff = 6 * Math.pow(0.03, sm);   // 0 -> 6 Hz (prawie bez wygładzania), 1 -> ~0.2 Hz
-  const beta = 0.004 + 0.02 * (1 - sm);
   const dt = Math.min(0.1, Math.max(0.001, t - lastFrameT)); lastFrameT = t;
 
   const visible = rawFace && now - lastSeen < 350;   // krótkie zgubienie twarzy nie wyłącza efektu
-  if (rawFace && visible) {
-    for (const i of TRACKED) {
-      const f = filters.get(i);
-      smoothed[i] = {
-        x: f[0].filter(rawFace[i].x * w, t, minCutoff, beta) / w,
-        y: f[1].filter(rawFace[i].y * h, t, minCutoff, beta) / h,
-      };
-    }
-  }
-  // Widoczność oka zależy od tego, jak bardzo jest otwarte – mrugnięcie wygasza efekt płynnie, bez skoków.
-  const k = 1 - Math.exp(-dt / (0.05 + 0.15 * sm));
+  if (visible && newFace) updateHeadAndEyes(t, w, h);
+  if (now - handsSeen > 500) hands = [];
+
+  const kOpen = 1 - Math.exp(-dt / (0.04 + 0.12 * sm));
+  const kCover = 1 - Math.exp(-dt / 0.06);           // zasłonięcie reaguje szybko
   EYES.forEach((e, n) => {
     let target = 0;
-    if (visible && smoothed[e.contour[0]]) {
+    if (visible && smoothed[e.contour[0]] && head.vx) {
       const p = (i) => smoothed[i];
       const width = Math.hypot((p(e.contour[0]).x - p(e.contour[8]).x) * w, (p(e.contour[0]).y - p(e.contour[8]).y) * h);
       const open = Math.hypot((p(e.contour[12]).x - p(e.contour[4]).x) * w, (p(e.contour[12]).y - p(e.contour[4]).y) * h);
       target = width > 0 ? smoothstep(0.08, 0.17, open / width) : 0;
+
+      let cov = 0;
+      if (ui.cover.checked && newFace) {
+        darkRatio[n] = eyeDarkness(e, w, h);
+        cov = Math.max(smoothstep(0.55, 0.8, darkRatio[n]), smoothstep(0.25, 0.6, handCovers(e, w, h)));
+        covered[n] += (cov - covered[n]) * Math.min(1, kCover * 2);
+      } else if (!ui.cover.checked) covered[n] = 0;
+      target *= 1 - covered[n];
     }
-    eyeAlpha[n] += (target - eyeAlpha[n]) * k;
+    eyeAlpha[n] += (target - eyeAlpha[n]) * Math.max(kOpen, covered[n] > 0.5 ? kCover : 0);
     if (eyeAlpha[n] < 0.003) eyeAlpha[n] = 0;
   });
   if (!visible && eyeAlpha[0] === 0 && eyeAlpha[1] === 0) resetSmoothing();
+  window.__oczy = { faceAge: Math.round(now - lastSeen), handModel: !!handLandmarker, eyeAlpha: [...eyeAlpha], covered: [...covered], darkRatio: [...darkRatio], hands: hands.length };
 }
 
 function setStatus(html) {
@@ -226,6 +343,22 @@ function eyePath(c, lm, idx, w, h) {
   c.closePath();
 }
 
+function drawHandMask(c) {
+  c.globalCompositeOperation = "destination-out";
+  c.globalAlpha = 1;
+  c.strokeStyle = c.fillStyle = "#000";
+  c.lineCap = c.lineJoin = "round";
+  for (const hand of hands) {
+    c.lineWidth = Math.hypot(hand[5][0] - hand[9][0], hand[5][1] - hand[9][1]) * 1.25 + 6;
+    c.beginPath();
+    for (const [a, b] of HAND_BONES) { c.moveTo(...hand[a]); c.lineTo(...hand[b]); }
+    c.stroke();
+    c.beginPath();
+    PALM.forEach((i, k) => (k ? c.lineTo(...hand[i]) : c.moveTo(...hand[i])));
+    c.closePath(); c.fill(); c.stroke();
+  }
+}
+
 function drawEffect(lm, w, h, alpha) {
   const strength = +ui.strength.value;
   const irisAmt = +ui.iris.value;
@@ -259,6 +392,7 @@ function drawEffect(lm, w, h, alpha) {
     fxc.clearRect(rx, ry, rw, rh);
     fxc.filter = blur > 0 ? `blur(${blur}px)` : "none";
     paint(fxc);
+    if (ui.cover.checked && hands.length) drawHandMask(fxc);   // palce przed okiem nie robią się niebieskie
     fxc.restore();
     ctx.save();
     ctx.globalCompositeOperation = mode;
@@ -316,15 +450,25 @@ function drawEffect(lm, w, h, alpha) {
 function frame() {
   if (video.readyState >= 2 && out.width) {
     const w = out.width, h = out.height;
+    let newFace = false;
     if (landmarker && video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
+      videoFrameNo++;
+      const now = performance.now();
       try {
-        const now = performance.now();
         const lm = (landmarker.detectForVideo(video, now).faceLandmarks || [])[0];
-        if (lm && lm.length >= 478) { rawFace = lm; lastSeen = now; }
+        if (lm && lm.length >= 478) { rawFace = lm; lastSeen = now; newFace = true; }
       } catch (e) { console.warn(e); }
+      // Dłonie sprawdzamy co drugą klatkę i tylko gdy jest twarz – oszczędza to moc komputera.
+      if (handLandmarker && ui.cover.checked && rawFace && videoFrameNo % 2 === 0) {
+        try {
+          const r = handLandmarker.detectForVideo(video, now);
+          hands = (r.landmarks || []).map((hl) => hl.map((p) => [p.x * w, p.y * h]));
+          handsSeen = now;
+        } catch (e) { console.warn(e); }
+      }
     }
-    updateTracking(performance.now(), w, h);
+    updateTracking(performance.now(), w, h, newFace);
     ctx.save();
     if (ui.mirror.checked) ctx.setTransform(-1, 0, 0, 1, w, 0);
     ctx.drawImage(video, 0, 0, w, h);
@@ -347,6 +491,9 @@ async function init() {
       baseOptions: { modelAssetPath: MODEL_URL, delegate },
       runningMode: "VIDEO",
       numFaces: 1,
+      minFaceDetectionConfidence: 0.5,
+      minFacePresenceConfidence: 0.3,
+      minTrackingConfidence: 0.3,
       outputFaceBlendshapes: false,
     });
     try {
@@ -354,6 +501,16 @@ async function init() {
     } catch {
       landmarker = await FaceLandmarker.createFromOptions(files, opts("CPU"));
     }
+    // Model dłoni jest opcjonalny – jeśli się nie wczyta, zostaje samo sprawdzanie źrenic.
+    const handOpts = (delegate) => ({
+      baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate },
+      runningMode: "VIDEO", numHands: 2,
+      minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+    });
+    HandLandmarker.createFromOptions(files, handOpts("GPU"))
+      .catch(() => HandLandmarker.createFromOptions(files, handOpts("CPU")))
+      .then((hl) => { handLandmarker = hl; })
+      .catch((e) => console.warn("Brak modelu dłoni:", e));
   } catch (e) {
     console.error(e);
     setStatus("Nie udało się pobrać modelu. Sprawdź połączenie z internetem i odśwież stronę.");
