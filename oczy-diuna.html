@@ -5,36 +5,88 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Oczy Ibadu – efekt kamery</title>
 <style>
+  :root {
+    --bg: #0c0a08; --panel: #15120f; --panel2: #1d1915; --line: #2c261f;
+    --text: #ece4d8; --muted: #9c917f; --sand: #d9a35b; --blue: #3d7bff; --blue2: #6fa8ff;
+  }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: #0b0d12; color: #e6e9ef;
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body.clean { cursor: none; }
   #app { display: flex; height: 100%; }
+
+  /* ---------- obraz ---------- */
   .stage { flex: 1; position: relative; display: flex; align-items: center; justify-content: center;
-    background: #000; overflow: hidden; }
+    background: radial-gradient(ellipse at 50% 120%, #2a1d10 0%, #000 60%); overflow: hidden; min-width: 0; }
   canvas#out { max-width: 100%; max-height: 100%; display: block; }
-  #status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    text-align: center; padding: 24px; font-size: 18px; color: #9fb4ff; pointer-events: none; }
+  .chips { position: absolute; top: 12px; left: 12px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
+  body.clean .chips { display: none; }
+  .chip { background: rgba(10, 8, 6, .72); border: 1px solid rgba(255,255,255,.08); backdrop-filter: blur(6px);
+    border-radius: 999px; padding: 5px 10px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: #e0a43a; box-shadow: 0 0 8px currentColor; }
+  .chip.ok .dot { background: #4fd18b; }
+  .chip.hidden { display: none; }
+  #status { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; font-size: 17px; color: #cfd8ff; background: rgba(0,0,0,.55); }
   #status.hidden { display: none; }
-  #status button { pointer-events: auto; }
-  aside { width: 280px; padding: 20px; background: #141821; border-left: 1px solid #222937;
-    overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
-  aside.hidden { display: none; }
-  h1 { font-size: 18px; margin: 0; color: #6fa8ff; letter-spacing: .5px; }
-  .hint { font-size: 12px; color: #8b93a5; line-height: 1.45; margin: 0; }
-  label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #c3c9d6; }
-  label.row { flex-direction: row; align-items: center; gap: 8px; }
-  input[type=range] { width: 100%; accent-color: #3d7bff; }
-  input[type=color] { width: 100%; height: 32px; border: 0; padding: 0; background: none; cursor: pointer; }
-  select { background: #0f131b; color: #e6e9ef; border: 1px solid #2a3243; border-radius: 6px; padding: 6px; }
-  button { background: #2457d6; color: #fff; border: 0; border-radius: 8px; padding: 10px 12px;
-    font-size: 14px; cursor: pointer; }
-  button:hover { background: #2f66ee; }
-  button.secondary { background: #262d3b; }
-  button.secondary:hover { background: #313a4c; }
-  .buttons { display: grid; gap: 8px; }
-  details { font-size: 12px; color: #8b93a5; line-height: 1.5; }
-  summary { cursor: pointer; color: #c3c9d6; font-size: 13px; }
-  kbd { background: #262d3b; border-radius: 4px; padding: 1px 5px; font-size: 11px; }
+  .spinner { width: 38px; height: 38px; border-radius: 50%; border: 3px solid rgba(111,168,255,.25); border-top-color: var(--blue2);
+    animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- panel ---------- */
+  aside { width: 330px; background: linear-gradient(180deg, #17130f, #110e0b); border-left: 1px solid var(--line);
+    overflow-y: auto; display: flex; flex-direction: column; }
+  aside.hidden, body.clean aside { display: none; }
+  header.brand { padding: 20px 20px 14px; border-bottom: 1px solid var(--line);
+    background: radial-gradient(ellipse at 20% 0%, rgba(61,123,255,.18), transparent 60%); }
+  .brand h1 { margin: 0; font-size: 20px; letter-spacing: 3px; text-transform: uppercase; font-weight: 700;
+    background: linear-gradient(90deg, var(--blue2), #b9d3ff 50%, var(--sand)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .brand p { margin: 6px 0 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+  section { padding: 14px 20px 16px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
+  section h2 { margin: 0; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--sand); font-weight: 600;
+    display: flex; justify-content: space-between; align-items: center; }
+  label.slider { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; font-size: 13px; color: #d6cdbf; }
+  label.slider input { grid-column: 1 / -1; }
+  label.slider output { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--blue); }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: #d6cdbf; cursor: pointer; }
+  .toggle small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .toggle input { appearance: none; width: 36px; height: 20px; border-radius: 999px; background: #3a332b; position: relative;
+    flex: none; cursor: pointer; transition: background .15s; }
+  .toggle input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; transition: transform .15s; }
+  .toggle input:checked { background: var(--blue); }
+  .toggle input:checked::after { transform: translateX(16px); }
+  .swatches { display: flex; gap: 8px; align-items: center; }
+  .swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0;
+    box-shadow: inset 0 0 0 2px rgba(0,0,0,.35); }
+  .swatch.active { border-color: #fff; }
+  .swatches input[type=color] { width: 32px; height: 32px; border: 0; padding: 0; background: none; cursor: pointer; margin-left: auto; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .tile { position: relative; aspect-ratio: 16 / 10; border-radius: 8px; overflow: hidden; border: 2px solid transparent; cursor: pointer;
+    background: #221d18; padding: 0; color: var(--text); }
+  .tile canvas, .tile .icon { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .tile .icon { display: flex; align-items: center; justify-content: center; font-size: 20px; }
+  .tile span { position: absolute; left: 0; right: 0; bottom: 0; font-size: 11px; padding: 3px 4px; text-align: center;
+    background: linear-gradient(transparent, rgba(0,0,0,.75)); }
+  .tile.active { border-color: var(--blue2); box-shadow: 0 0 0 1px var(--blue2), 0 0 14px rgba(111,168,255,.35); }
+  select { width: 100%; background: #0f0d0b; color: var(--text); border: 1px solid #3a332b; border-radius: 8px; padding: 7px; font-size: 13px; }
+  .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #d6cdbf; }
+  .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  button.btn { background: #2a241d; color: var(--text); border: 1px solid #3a332b; border-radius: 8px; padding: 9px 10px;
+    font-size: 13px; cursor: pointer; }
+  button.btn:hover { background: #342c23; }
+  button.btn.primary { background: linear-gradient(180deg, #3f7dff, #2a5fe0); border-color: #3f7dff; color: #fff; grid-column: 1 / -1; }
+  button.btn.primary:hover { filter: brightness(1.1); }
+  details { font-size: 12px; color: var(--muted); line-height: 1.55; }
+  summary { cursor: pointer; color: #d6cdbf; font-size: 13px; }
+  details ol, details ul { padding-left: 18px; margin: 8px 0 0; }
+  kbd { background: #2a241d; border: 1px solid #3a332b; border-radius: 4px; padding: 0 5px; font-size: 11px; color: var(--text); }
+  .note { font-size: 11px; color: var(--muted); margin: 0; line-height: 1.45; }
+  @media (max-width: 800px) {
+    #app { flex-direction: column; }
+    aside { width: 100%; max-height: 50%; border-left: 0; border-top: 1px solid var(--line); }
+  }
 </style>
 </head>
 <body>
@@ -42,65 +94,129 @@
   <div class="stage">
     <video id="video" playsinline muted style="display:none"></video>
     <canvas id="out"></canvas>
-    <div id="status">Ładowanie modelu twarzy…</div>
+    <div class="chips">
+      <div class="chip" id="faceChip"><span class="dot"></span><span id="faceText">Szukam twarzy…</span></div>
+      <div class="chip" id="fpsChip">– kl./s</div>
+      <div class="chip hidden" id="loadChip"></div>
+      <div class="chip hidden" id="compareChip">Podgląd bez efektów</div>
+    </div>
+    <div id="status"><div class="spinner"></div><div id="statusText">Ładowanie modelu twarzy…</div></div>
   </div>
 
   <aside id="panel">
-    <h1>Oczy Ibadu</h1>
-    <p class="hint">Całe oczy na niebiesko, jak u Fremenów. Działa na żywo z kamerki, nic nie jest wysyłane do internetu.</p>
+    <header class="brand">
+      <h1>Oczy Ibadu</h1>
+      <p>Niebieskie oczy jak u Fremenów i wirtualne tło, na żywo z kamerki. Obraz jest przetwarzany tylko na Twoim komputerze.</p>
+    </header>
 
-    <label>Kamera
-      <select id="camera"></select>
-    </label>
+    <section>
+      <h2>Efekt oczu</h2>
+      <label class="toggle">Efekt włączony <input id="effect" type="checkbox" checked></label>
+      <label class="slider">Siła efektu <output for="strength"></output><input id="strength" type="range" min="0" max="1" step="0.01" value="0.9"></label>
+      <div class="field">Kolor
+        <div class="swatches" id="swatches">
+          <button class="swatch" data-color="#1f5bff" style="background:#1f5bff" title="Ibad"></button>
+          <button class="swatch" data-color="#0a8dff" style="background:#0a8dff" title="Lazur"></button>
+          <button class="swatch" data-color="#3a2cff" style="background:#3a2cff" title="Indygo"></button>
+          <button class="swatch" data-color="#00b3c7" style="background:#00b3c7" title="Turkus"></button>
+          <input id="color" type="color" value="#1f5bff" title="Własny kolor">
+        </div>
+      </div>
+      <label class="slider">Jasność tęczówki <output for="iris"></output><input id="iris" type="range" min="0" max="1" step="0.01" value="0.65"></label>
+      <label class="slider">Poświata <output for="glow"></output><input id="glow" type="range" min="0" max="1" step="0.01" value="0.15"></label>
+    </section>
 
-    <label>Siła efektu <input id="strength" type="range" min="0" max="1" step="0.01" value="0.9"></label>
-    <label>Kolor <input id="color" type="color" value="#1f5bff"></label>
-    <label>Jasność tęczówki <input id="iris" type="range" min="0" max="1" step="0.01" value="0.65"></label>
-    <label>Poświata <input id="glow" type="range" min="0" max="1" step="0.01" value="0.15"></label>
-    <label>Wygładzanie (mniej migotania) <input id="smooth" type="range" min="0" max="1" step="0.01" value="0.5"></label>
-    <label class="row"><input id="cover" type="checkbox" checked> Wykrywaj zakrywanie oczu</label>
-    <label class="row"><input id="mirror" type="checkbox" checked> Odbicie lustrzane</label>
+    <section>
+      <h2>Tło (greenscreen)</h2>
+      <div class="tiles" id="tiles">
+        <button class="tile" data-bg="none"><div class="icon">🎥</div><span>Bez zmian</span></button>
+        <button class="tile" data-bg="blur"><canvas></canvas><span>Rozmycie</span></button>
+        <button class="tile" data-bg="office"><canvas></canvas><span>Biuro</span></button>
+        <button class="tile" data-bg="arrakis"><canvas></canvas><span>Arrakis</span></button>
+        <button class="tile" data-bg="green"><canvas></canvas><span>Zielone</span></button>
+        <button class="tile" data-bg="custom"><canvas></canvas><div class="icon" id="customIcon">＋</div><span>Własne</span></button>
+      </div>
+      <input id="customFile" type="file" accept="image/*" hidden>
+      <p class="note">„Zielone” to czysty zielony kolor – w Streamlabs/OBS dodaj filtr <b>Chroma Key</b>, a zostaniesz sama postać na tle gry.</p>
+    </section>
 
-    <div class="buttons">
-      <button id="snap">📸 Zrób zdjęcie</button>
-      <button id="hide" class="secondary">Ukryj panel (<kbd>H</kbd>)</button>
-      <button id="full" class="secondary">Pełny ekran (<kbd>F</kbd>)</button>
-    </div>
+    <section>
+      <h2>Wykrywanie</h2>
+      <label class="slider">Wygładzanie ruchu <output for="smooth"></output><input id="smooth" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+      <label class="toggle"><span>Wykrywaj zakrywanie oczu<small>dłonie i przedmioty przed okiem</small></span><input id="cover" type="checkbox" checked></label>
+      <label class="toggle"><span>Omijaj włosy<small>kosmyki na oczach zostają naturalne</small></span><input id="hair" type="checkbox" checked></label>
+      <label class="toggle"><span>Tryb oszczędny<small>dla słabszych komputerów</small></span><input id="eco" type="checkbox"></label>
+    </section>
 
-    <details>
-      <summary>Jak ustawić w Streamlabs?</summary>
-      <ol style="padding-left:18px;margin:8px 0 0">
-        <li>Ukryj ten panel klawiszem <kbd>H</kbd>. Okna przeglądarki <b>nie minimalizuj</b>.</li>
-        <li>W Streamlabs Desktop w scenie kliknij <b>+</b> → <b>Window Capture</b> (Przechwytywanie okna) i wybierz okno przeglądarki z tą stroną.</li>
-        <li>Jeśli obraz jest czarny, w ustawieniach źródła zmień <b>Capture Method</b> na <b>Windows 10 (1903 and up)</b>.</li>
-        <li>Pasek przeglądarki utnij: przeciągnij krawędź źródła z wciśniętym <kbd>Alt</kbd>.</li>
-        <li>Zwykłej kamerki nie dodawaj do sceny – używa jej już przeglądarka.</li>
-        <li>Na Discorda: w Streamlabs <b>Settings</b> → <b>Virtual Webcam</b> → zainstaluj i uruchom, a w Discordzie wybierz kamerę <b>Streamlabs Virtual Webcam</b>. Wtedy wyłącz tu „Odbicie lustrzane”.</li>
-      </ol>
-    </details>
-    <details>
-      <summary>Jak ustawić w OBS?</summary>
-      <ol style="padding-left:18px;margin:8px 0 0">
-        <li>W OBS dodaj źródło <b>Przechwytywanie okna</b> i wybierz okno przeglądarki z tą stroną (ukryj panel klawiszem <kbd>H</kbd>).</li>
-        <li>Kliknij <b>Uruchom wirtualną kamerę</b>.</li>
-        <li>W Discordzie/Zoomie wybierz kamerę <b>OBS Virtual Camera</b>.</li>
-      </ol>
-    </details>
+    <section>
+      <h2>Kamera</h2>
+      <div class="field">Urządzenie <select id="camera"></select></div>
+      <div class="field">Rozdzielczość
+        <select id="res">
+          <option value="480">480p (najszybciej)</option>
+          <option value="720" selected>720p (zalecane)</option>
+          <option value="1080">1080p (najostrzej)</option>
+        </select>
+      </div>
+      <label class="toggle">Odbicie lustrzane <input id="mirror" type="checkbox" checked></label>
+    </section>
+
+    <section>
+      <div class="buttons">
+        <button class="btn primary" id="snap">📸 Zrób zdjęcie</button>
+        <button class="btn" id="compare" title="Przytrzymaj">👁 Porównaj</button>
+        <button class="btn" id="clean">🎬 Tryb streamu</button>
+        <button class="btn" id="hide">Ukryj panel</button>
+        <button class="btn" id="full">Pełny ekran</button>
+      </div>
+      <p class="note">Skróty: <kbd>H</kbd> panel, <kbd>S</kbd> tryb streamu (bez napisów i kursora), <kbd>F</kbd> pełny ekran,
+        <kbd>E</kbd> efekt wł./wył., przytrzymaj <kbd>B</kbd> – porównanie, <kbd>Esc</kbd> wyjście.</p>
+    </section>
+
+    <section>
+      <details>
+        <summary>Jak ustawić w Streamlabs?</summary>
+        <ol>
+          <li>Włącz <b>Tryb streamu</b> (<kbd>S</kbd>) – znikną panel, napisy i kursor. Okna przeglądarki <b>nie minimalizuj</b>.</li>
+          <li>W Streamlabs Desktop w scenie kliknij <b>+</b> → <b>Window Capture</b> i wybierz okno przeglądarki z tą stroną.</li>
+          <li>Jeśli obraz jest czarny, zmień <b>Capture Method</b> na <b>Windows 10 (1903 and up)</b>.</li>
+          <li>Pasek przeglądarki utnij: przeciągnij krawędź źródła z wciśniętym <kbd>Alt</kbd>.</li>
+          <li>Chcesz samą postać na tle gry? Wybierz tło <b>Zielone</b>, a w Streamlabs: prawy przycisk na źródle → <b>Filters</b> → <b>Chroma Key</b>.</li>
+          <li>Zwykłej kamerki nie dodawaj do sceny – używa jej już przeglądarka.</li>
+          <li>Na Discorda: <b>Settings</b> → <b>Virtual Webcam</b> → zainstaluj i uruchom, w Discordzie wybierz <b>Streamlabs Virtual Webcam</b> i wyłącz tu odbicie lustrzane.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>Jak ustawić w OBS?</summary>
+        <ol>
+          <li>Dodaj źródło <b>Przechwytywanie okna</b> i wybierz okno przeglądarki (włącz tu <b>Tryb streamu</b>).</li>
+          <li>Dla tła <b>Zielone</b> dodaj do źródła filtr <b>Kluczowanie koloru</b> (Chroma Key).</li>
+          <li>Na Discorda/Zooma: <b>Uruchom wirtualną kamerę</b> i wybierz <b>OBS Virtual Camera</b>.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>Coś nie działa?</summary>
+        <ul>
+          <li><b>Efekt się spóźnia:</b> przesuń „Wygładzanie ruchu” w lewo.</li>
+          <li><b>Efekt drga:</b> przesuń „Wygładzanie ruchu” w prawo, dodaj światła z przodu.</li>
+          <li><b>Mało klatek na sekundę:</b> włącz „Tryb oszczędny” albo zmień rozdzielczość na 480p.</li>
+          <li><b>Tło „ucieka” na krawędziach:</b> usiądź na tle jednolitej ściany, dobrze oświetl twarz.</li>
+        </ul>
+      </details>
+    </section>
   </aside>
 </div>
 
 <script type="module">
-import { FaceLandmarker, HandLandmarker, FilesetResolver }
+import { FaceLandmarker, HandLandmarker, ImageSegmenter, FilesetResolver }
   from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs";
 
-const WASM_URL  = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
-const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
-const HAND_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
-
-// Kości dłoni (pary punktów) i obrys śródręcza – do wycinania dłoni z efektu.
-const HAND_BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
-  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
-const PALM = [0, 1, 5, 9, 13, 17];
+const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
+const MODELS = "https://storage.googleapis.com/mediapipe-models/";
+const FACE_MODEL = MODELS + "face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const HAND_MODEL = MODELS + "hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const PERSON_MODEL = MODELS + "image_segmenter/selfie_segmenter_landscape/float16/latest/selfie_segmenter_landscape.tflite";
+const HAIR_MODEL = MODELS + "image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite";
 
 // Kontury powiek (od kącika zewnętrznego dookoła) i punkty tęczówek z modelu MediaPipe Face Mesh.
 const EYES = [
@@ -109,33 +225,61 @@ const EYES = [
   { contour: [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466],
     iris: [473, 474, 475, 476, 477] },
 ];
+// Kości dłoni (pary punktów) i obrys śródręcza – do wycinania dłoni z efektu.
+const HAND_BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const PALM = [0, 1, 5, 9, 13, 17];
 
 const $ = (id) => document.getElementById(id);
-const video = $("video"), out = $("out"), statusEl = $("status");
+const video = $("video"), out = $("out");
 const ctx = out.getContext("2d");
-// Jedna klatka służy i do wykrywania, i do rysowania – dzięki temu efekt jest zawsze dokładnie na oczach.
-const frameC = document.createElement("canvas");
-const frc = frameC.getContext("2d", { willReadFrequently: true });
-const maskC = document.createElement("canvas");
-const mkc = maskC.getContext("2d", { willReadFrequently: true });
-const fx = document.createElement("canvas");
-const fxc = fx.getContext("2d");
-
-const ui = {
-  strength: $("strength"), color: $("color"), iris: $("iris"), glow: $("glow"), mirror: $("mirror"),
-  smooth: $("smooth"), cover: $("cover"),
+const canvas = (w = 1, h = 1, read = false) => {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  return [c, c.getContext("2d", read ? { willReadFrequently: true } : undefined)];
 };
+// Jedna klatka służy i do wykrywania, i do rysowania – dzięki temu efekt jest zawsze dokładnie na oczach.
+const [frameC, frc] = canvas(1, 1, true);
+const [maskC, mkc] = canvas(1, 1, true);
+const [fx, fxc] = canvas();
+const [segC, sgc] = canvas(256, 144);
+const [personC, psc] = canvas(256, 144);
+const [hairC, hrc] = canvas(256, 256);
+const [blurC, blc] = canvas(160, 90);
+const [bgC, bgc] = canvas();
+const [bgDynC, bdc] = canvas();
+const [customC, cuc] = canvas();
 
-let landmarker = null, handLandmarker = null;
+// ---------- ustawienia (zapamiętywane w przeglądarce) ----------
+const ui = {};
+const SETTINGS = ["effect", "strength", "color", "iris", "glow", "smooth", "cover", "hair", "eco", "mirror", "res"];
+for (const id of SETTINGS) ui[id] = $(id);
+let bgMode = "none";
+const STORE = "oczy-ibadu-v2";
+function saveSettings() {
+  const s = { bg: bgMode };
+  for (const id of SETTINGS) s[id] = ui[id].type === "checkbox" ? ui[id].checked : ui[id].value;
+  try { localStorage.setItem(STORE, JSON.stringify(s)); } catch {}
+}
+function loadSettings() {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem(STORE) || "{}"); } catch {}
+  for (const id of SETTINGS) if (id in s) ui[id].type === "checkbox" ? (ui[id].checked = s[id]) : (ui[id].value = s[id]);
+  if (s.bg && s.bg !== "custom") bgMode = s.bg;
+}
+const val = (id) => +ui[id].value;
+
+// ---------- stan ----------
+let landmarker = null, handLandmarker = null, personSeg = null, hairSeg = null;
 let stream = null;
-let lastVideoTime = -1, videoFrameNo = 0;
-let rawFace = null;      // ostatni wynik modelu twarzy (punkty 0..1)
-let lastSeen = -1e9;     // kiedy ostatnio wykryto twarz (ms)
-let hands = [];          // wykryte dłonie (punkty w pikselach)
-let handsSeen = -1e9;
+let lastVideoTime = -1, frameNo = 0;
+let rawFace = null, lastSeen = -1e9, blinks = null;
+let hands = [], handsSeen = -1e9;
+let personMask = null, personReady = false;
+let hair = null;            // { data: Float32Array, x, y, s, size, t }
+let comparing = false;
+const W = () => out.width, H = () => out.height;
 
 // ---------- wygładzanie (filtr One Euro) ----------
-// Tłumi drobne drgania, a przy szybkim ruchu prawie nie opóźnia.
 class OneEuro {
   constructor() { this.x = null; this.dx = 0; this.t = 0; }
   static a(cutoff, dt) { const r = 2 * Math.PI * cutoff * dt; return r / (r + 1); }
@@ -153,28 +297,27 @@ class OneEuro {
 
 // Śledzenie dwuetapowe:
 //  1) położenie, obrót i skala głowy (średnia z kącików oczu) – wygładzane lekko, więc efekt nadąża za ruchem,
-//  2) kształt oka względem głowy – wygładzany mocno, więc nie drga.
+//  2) kształt oka względem głowy – wygładzany mocniej, więc nie drga.
 const ANCHOR_L = [33, 133], ANCHOR_R = [263, 362];
 const TRACKED = [...new Set(EYES.flatMap((e) => [...e.contour, ...e.iris]))];
 const localF = new Map(TRACKED.map((i) => [i, [new OneEuro(), new OneEuro()]]));
 const headF = [new OneEuro(), new OneEuro(), new OneEuro(), new OneEuro()];
-const smoothed = [];                 // wygładzone punkty (rzadka tablica, współrzędne 0..1)
+const smoothed = [];
 const head = { cx: 0, cy: 0, vx: 0, vy: 0 };
-const eyeAlpha = [0, 0];             // płynna widoczność efektu dla każdego oka
-const covered = [0, 0];              // jak bardzo oko jest zasłonięte (0..1)
-const darkRatio = [0, 0];
+const eyeAlpha = [0, 0], covered = [0, 0], darkRatio = [0, 0];
+let blinkCorr = 0;          // samokalibracja: które mrugnięcie (lewe/prawe) to które oko
 let lastFrameT = 0;
 
 function resetSmoothing() {
   for (const f of localF.values()) { f[0].reset(); f[1].reset(); }
   headF.forEach((f) => f.reset());
   eyeAlpha[0] = eyeAlpha[1] = covered[0] = covered[1] = 0;
+  head.vx = 0;
 }
-
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 function updateHeadAndEyes(t, w, h) {
-  const sm = +ui.smooth.value;
+  const sm = val("smooth");
   const P = (i) => [rawFace[i].x * w, rawFace[i].y * h];
   const avg = (ids) => { let x = 0, y = 0; for (const i of ids) { const p = P(i); x += p[0]; y += p[1]; } return [x / ids.length, y / ids.length]; };
   const L = avg(ANCHOR_L), R = avg(ANCHOR_R);
@@ -186,30 +329,33 @@ function updateHeadAndEyes(t, w, h) {
   const s2 = vx * vx + vy * vy;
   if (s2 < 1) return;
   Object.assign(head, { cx, cy, vx, vy });
-
   const lMin = 4 * Math.pow(0.04, sm), lBeta = 2;
   for (const i of TRACKED) {
     const [px, py] = P(i);
     const dx = px - cx, dy = py - cy;
     const f = localF.get(i);
-    const u = f[0].filter((dx * vx + dy * vy) / s2, t, lMin, lBeta, 4);    // wzdłuż linii oczu
-    const q = f[1].filter((-dx * vy + dy * vx) / s2, t, lMin, lBeta, 4);   // w poprzek
+    const u = f[0].filter((dx * vx + dy * vy) / s2, t, lMin, lBeta, 4);
+    const q = f[1].filter((-dx * vy + dy * vx) / s2, t, lMin, lBeta, 4);
     smoothed[i] = { x: (cx + u * vx - q * vy) / w, y: (cy + u * vy + q * vx) / h };
   }
 }
 
-// ---------- wykrywanie zasłoniętych oczu ----------
-// Prawdziwe oko ma ciemną źrenicę/rzęsy; dłoń, kartka czy rękaw na oku są jednolite, mniej więcej jasności skóry.
+// ---------- zasłonięte oczy ----------
+// Prawdziwe oko ma ciemną źrenicę/rzęsy; dłoń, kartka czy rękaw na oku są jednolite, o jasności skóry.
 function sampleLuma(x, y, r) {
   r = Math.max(2, Math.round(r));
-  const x0 = Math.round(x - r), y0 = Math.round(y - r);
-  const d = frc.getImageData(x0, y0, 2 * r, 2 * r).data, out = [];
-  const step = Math.max(1, Math.floor(r / 6)) * 4;   // wystarczy co któryś piksel
-  for (let i = 0; i < d.length; i += step) if (d[i + 3]) out.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
-  return out.sort((a, b) => a - b);
+  const d = frc.getImageData(Math.round(x - r), Math.round(y - r), 2 * r, 2 * r).data, res = [];
+  const step = Math.max(1, Math.floor(r / 6)) * 4;
+  for (let i = 0; i < d.length; i += step) if (d[i + 3]) res.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+  return res.sort((a, b) => a - b);
 }
 const pct = (arr, p) => arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : 0;
 
+function hairAt(x, y) {
+  if (!hair || !ui.hair.checked || performance.now() - hair.t > 400) return 0;
+  const hx = (((x - hair.x) * hair.size) / hair.s) | 0, hy = (((y - hair.y) * hair.size) / hair.s) | 0;
+  return hx >= 0 && hy >= 0 && hx < hair.size && hy < hair.size ? hair.data[hy * hair.size + hx] : 0;
+}
 function eyeDarkness(e, w, h) {
   const s = Math.hypot(head.vx, head.vy);
   const nx = -head.vy / s, ny = head.vx / s;                 // kierunek „w dół twarzy”
@@ -224,24 +370,6 @@ function eyeDarkness(e, w, h) {
   const ref = Math.max(pct(cheek, 0.5), pct(nose, 0.5), 25);
   return pct(iris, 0.15) / ref;
 }
-
-function handCovers(e, w, h) {
-  if (!hands.length) return 0;
-  // Ile punktów oka leży pod dłonią (prosto: odległość od kości dłoni < szerokość palca).
-  const pts = [e.iris[0], ...e.contour.filter((_, k) => k % 2 === 0)].map((i) => [smoothed[i].x * w, smoothed[i].y * h]);
-  let best = 0;
-  for (const hand of hands) {
-    const fw = Math.hypot(hand[5][0] - hand[9][0], hand[5][1] - hand[9][1]) * 0.7 + 4;
-    let inside = 0;
-    for (const [x, y] of pts) {
-      let hit = pointInPoly(x, y, PALM.map((i) => hand[i]));
-      for (const [a, b] of HAND_BONES) { if (hit) break; hit = distToSeg(x, y, hand[a], hand[b]) < fw; }
-      if (hit) inside++;
-    }
-    best = Math.max(best, inside / pts.length);
-  }
-  return best;
-}
 function distToSeg(x, y, a, b) {
   const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
   const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2)) : 0;
@@ -255,88 +383,83 @@ function pointInPoly(x, y, poly) {
   }
   return inside;
 }
+function handCovers(e, w, h) {
+  if (!hands.length) return 0;
+  const pts = [e.iris[0], ...e.contour.filter((_, k) => k % 2 === 0)].map((i) => [smoothed[i].x * w, smoothed[i].y * h]);
+  let best = 0;
+  for (const hand of hands) {
+    const fw = Math.hypot(hand[5][0] - hand[9][0], hand[5][1] - hand[9][1]) * 0.7 + 4;
+    const palm = PALM.map((i) => hand[i]);
+    let inside = 0;
+    for (const [x, y] of pts) {
+      let hit = pointInPoly(x, y, palm);
+      for (const [a, b] of HAND_BONES) { if (hit) break; hit = distToSeg(x, y, hand[a], hand[b]) < fw; }
+      if (hit) inside++;
+    }
+    best = Math.max(best, inside / pts.length);
+  }
+  return best;
+}
 
 function updateTracking(now, w, h, newFace) {
   const t = now / 1000;
-  const sm = +ui.smooth.value;
+  const sm = val("smooth");
   const dt = Math.min(0.1, Math.max(0.001, t - lastFrameT)); lastFrameT = t;
-
   const visible = rawFace && now - lastSeen < 350;   // krótkie zgubienie twarzy nie wyłącza efektu
   if (visible && newFace) updateHeadAndEyes(t, w, h);
   if (now - handsSeen > 500) hands = [];
 
+  // Otwarcie oka z geometrii powiek.
+  const geoOpen = [0, 0];
+  EYES.forEach((e, n) => {
+    if (!smoothed[e.contour[0]]) return;
+    const p = (i) => smoothed[i];
+    const width = Math.hypot((p(e.contour[0]).x - p(e.contour[8]).x) * w, (p(e.contour[0]).y - p(e.contour[8]).y) * h);
+    const open = Math.hypot((p(e.contour[12]).x - p(e.contour[4]).x) * w, (p(e.contour[12]).y - p(e.contour[4]).y) * h);
+    geoOpen[n] = width > 0 ? open / width : 0;
+  });
+  // Model ocenia też mrugnięcie osobno (dokładniej przy patrzeniu w dół). Uczymy się, które to oko.
+  let blink = null;
+  if (blinks && newFace) {
+    blinkCorr = blinkCorr * 0.995 - (geoOpen[0] - geoOpen[1]) * (blinks[0] - blinks[1]);
+    if (Math.abs(blinkCorr) > 0.02) blink = blinkCorr > 0 ? blinks : [blinks[1], blinks[0]];
+  }
+
   const kOpen = 1 - Math.exp(-dt / (0.04 + 0.12 * sm));
-  const kCover = 1 - Math.exp(-dt / 0.06);           // zasłonięcie reaguje szybko
+  const kCover = 1 - Math.exp(-dt / 0.06);
   EYES.forEach((e, n) => {
     let target = 0;
     if (visible && smoothed[e.contour[0]] && head.vx) {
-      const p = (i) => smoothed[i];
-      const width = Math.hypot((p(e.contour[0]).x - p(e.contour[8]).x) * w, (p(e.contour[0]).y - p(e.contour[8]).y) * h);
-      const open = Math.hypot((p(e.contour[12]).x - p(e.contour[4]).x) * w, (p(e.contour[12]).y - p(e.contour[4]).y) * h);
-      target = width > 0 ? smoothstep(0.08, 0.17, open / width) : 0;
-
-      let cov = 0;
-      if (ui.cover.checked && newFace) {
-        darkRatio[n] = eyeDarkness(e, w, h);
-        cov = Math.max(smoothstep(0.55, 0.8, darkRatio[n]), smoothstep(0.25, 0.6, handCovers(e, w, h)));
-        covered[n] += (cov - covered[n]) * Math.min(1, kCover * 2);
-      } else if (!ui.cover.checked) covered[n] = 0;
+      target = smoothstep(0.08, 0.17, geoOpen[n]);
+      if (blink) target = Math.min(target, 1 - smoothstep(0.5, 0.85, blink[n]));
+      if (ui.cover.checked) {
+        if (newFace) {
+          darkRatio[n] = eyeDarkness(e, w, h);
+          // Kosmyk włosów na źrenicy to nie zasłonięcie – włosy omija maska włosów, piksel po pikselu.
+          const hairOnIris = hairAt(smoothed[e.iris[0]].x * w, smoothed[e.iris[0]].y * h);
+          const cov = Math.max(smoothstep(0.55, 0.8, darkRatio[n]) * (1 - smoothstep(0.3, 0.6, hairOnIris)), smoothstep(0.25, 0.6, handCovers(e, w, h)));
+          covered[n] += (cov - covered[n]) * Math.min(1, kCover * 2);
+        }
+      } else covered[n] = 0;
       target *= 1 - covered[n];
     }
     eyeAlpha[n] += (target - eyeAlpha[n]) * Math.max(kOpen, covered[n] > 0.5 ? kCover : 0);
     if (eyeAlpha[n] < 0.003) eyeAlpha[n] = 0;
   });
   if (!visible && eyeAlpha[0] === 0 && eyeAlpha[1] === 0) resetSmoothing();
-  const lagPx = rawFace && smoothed[468] ? Math.hypot((smoothed[468].x - rawFace[468].x) * w, (smoothed[468].y - rawFace[468].y) * h) : 0;
-  window.__oczy = { lagPx, faceAge: Math.round(now - lastSeen), handModel: !!handLandmarker, eyeAlpha: [...eyeAlpha], covered: [...covered], darkRatio: [...darkRatio], hands: hands.length };
+  window.__oczy = { faceAge: Math.round(now - lastSeen), eyeAlpha: [...eyeAlpha], covered: [...covered],
+    darkRatio: [...darkRatio], hands: hands.length, hair: !!hair, person: personReady, blinkCorr,
+    models: { hand: !!handLandmarker, person: !!personSeg, hair: !!hairSeg } };
 }
 
-function setStatus(html) {
-  statusEl.innerHTML = html || "";
-  statusEl.classList.toggle("hidden", !html);
-}
+window.__oczyDebug = () => ({ hair, frame: frameC });   // pomoc przy diagnozowaniu
 
 // ---------- kolory ----------
-function hexToRgb(hex) {
-  const n = parseInt(hex.slice(1), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-function rgb(c, k = 1) {
-  return `rgb(${c.map((v) => Math.max(0, Math.min(255, Math.round(v * k)))).join(",")})`;
-}
+function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function rgb(c, k = 1) { return `rgb(${c.map((v) => Math.max(0, Math.min(255, Math.round(v * k)))).join(",")})`; }
 function lighten(c, t) { return c.map((v) => v + (255 - v) * t); }
 
-// ---------- kamera ----------
-async function listCameras(selectedId) {
-  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
-  const sel = $("camera");
-  sel.innerHTML = "";
-  devices.forEach((d, i) => {
-    const o = document.createElement("option");
-    o.value = d.deviceId;
-    o.textContent = d.label || `Kamera ${i + 1}`;
-    if (d.deviceId === selectedId) o.selected = true;
-    sel.appendChild(o);
-  });
-}
-
-async function startCamera(deviceId) {
-  if (stream) stream.getTracks().forEach((t) => t.stop());
-  const video_c = { width: { ideal: 1280 }, height: { ideal: 720 } };
-  if (deviceId) video_c.deviceId = { exact: deviceId };
-  stream = await navigator.mediaDevices.getUserMedia({ video: video_c, audio: false });
-  video.srcObject = stream;
-  await video.play();
-  out.width = fx.width = frameC.width = video.videoWidth;
-  out.height = fx.height = frameC.height = video.videoHeight;
-  lastVideoTime = -1;
-  rawFace = null;
-  resetSmoothing();
-  const id = stream.getVideoTracks()[0].getSettings().deviceId;
-  await listCameras(id);
-}
-
-// ---------- efekt ----------
+// ---------- efekt oczu ----------
 function drawHandMask(c) {
   c.globalCompositeOperation = "destination-out";
   c.globalAlpha = 1;
@@ -352,6 +475,18 @@ function drawHandMask(c) {
     c.closePath(); c.fill(); c.stroke();
   }
 }
+// Gładki kształt oka (krzywe przez środki boków) zamiast kanciastego wielokąta.
+function smoothEyePath(c, pts) {
+  const n = pts.length, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  c.beginPath();
+  const m0 = mid(pts[n - 1], pts[0]);
+  c.moveTo(m0[0], m0[1]);
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], m = mid(p, pts[(i + 1) % n]);
+    c.quadraticCurveTo(p[0], p[1], m[0], m[1]);
+  }
+  c.closePath();
+}
 
 // Tekstura tęczówki: promieniste włókna, losowane raz dla każdego oka.
 const TEX = 360;
@@ -360,8 +495,7 @@ function makeIrisTexture() {
   const fib = new Float32Array(TEX), phase = new Float32Array(TEX);
   let ph = Math.random() * 6;
   for (let i = 0; i < TEX; i++) {
-    const a = raw[i], b = raw[(i + 1) % TEX], c = raw[(i + TEX - 1) % TEX];
-    fib[i] = 0.7 + 0.6 * (a * 0.5 + b * 0.25 + c * 0.25);
+    fib[i] = 0.7 + 0.6 * (raw[i] * 0.5 + raw[(i + 1) % TEX] * 0.25 + raw[(i + TEX - 1) % TEX] * 0.25);
     ph += (Math.random() - 0.5) * 0.6; phase[i] = ph;
   }
   return { fib, phase };
@@ -381,13 +515,13 @@ function eyeGeometry(e, w, h) {
 }
 
 // Przelicza kolor każdego piksela oka: granatowe białko, świecąca tęczówka z włóknami,
-// ciemna źrenica i zachowane odblaski światła.
+// ciemna źrenica, zachowane odblaski; pomija włosy, dłonie, kącik oka i powieki.
 function processEye(e, n, w, h, base, strength, irisAmt) {
   const amount = eyeAlpha[n] * strength;
   if (amount <= 0.002) return;
   const { pts, eyeW, icx, icy, ir } = eyeGeometry(e, w, h);
   if (eyeW < 6) return;
-  const feather = Math.max(1, eyeW * 0.04);
+  const feather = Math.max(1, eyeW * 0.035);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const [x, y] of pts) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
   const pad = feather * 3 + 2;
@@ -395,20 +529,34 @@ function processEye(e, n, w, h, base, strength, irisAmt) {
   const rw = Math.min(w, Math.ceil(maxX + pad)) - rx, rh = Math.min(h, Math.ceil(maxY + pad)) - ry;
   if (rw < 2 || rh < 2) return;
 
-  // Maska oka (miękka krawędź), z wyciętą dłonią, jeśli zasłania oko.
   if (maskC.width < rw || maskC.height < rh) { maskC.width = Math.max(maskC.width, rw); maskC.height = Math.max(maskC.height, rh); }
   mkc.save();
   mkc.clearRect(0, 0, maskC.width, maskC.height);
   mkc.translate(-rx, -ry);
   mkc.filter = `blur(${feather}px)`;
   mkc.fillStyle = "#fff";
-  mkc.beginPath();
-  pts.forEach(([x, y], k) => (k ? mkc.lineTo(x, y) : mkc.moveTo(x, y)));
-  mkc.closePath(); mkc.fill();
+  smoothEyePath(mkc, pts);
+  mkc.fill();
   if (ui.cover.checked && hands.length) drawHandMask(mkc);
   mkc.restore();
   const mask = mkc.getImageData(0, 0, rw, rh).data;
   const img = frc.getImageData(rx, ry, rw, rh), d = img.data;
+
+  // Mapa włosów (z modelu segmentacji) w okolicy oka.
+  const useHair = ui.hair.checked && hair && performance.now() - hair.t < 400;
+  const hs = useHair ? hair.size / hair.s : 0;
+
+  // Kolor „białka” tego oka – piksele dużo bardziej czerwone (skóra powiek, różowy kącik) nie dostają efektu.
+  const rb = [];
+  for (let y = 0; y < rh; y += 2) for (let x = 0; x < rw; x += 2) {
+    const i = (y * rw + x) * 4;
+    if (mask[i + 3] < 128) continue;
+    const dn = Math.hypot(rx + x - icx, ry + y - icy) / ir;
+    if (dn > 1.2 && dn < 3) rb.push(d[i] - d[i + 2]);
+  }
+  rb.sort((a, b) => a - b);
+  const rbBase = rb.length > 8 ? rb[Math.floor(rb.length * 0.35)] : 25;
+  const [cornerX, cornerY] = pts[8];          // wewnętrzny kącik oka (przy nosie)
 
   const sclera = [base[0] * 0.36 + 6, base[1] * 0.36 + 10, base[2] * 0.42 + 14];
   const iris = lighten(base, 0.2);
@@ -420,15 +568,27 @@ function processEye(e, n, w, h, base, strength, irisAmt) {
   for (let y = 0; y < rh; y++) {
     for (let x = 0; x < rw; x++) {
       const i = (y * rw + x) * 4;
-      const m = (mask[i + 3] / 255) * amount;
+      let m = (mask[i + 3] / 255) * amount;
       if (m < 0.004) continue;
       const R = d[i], G = d[i + 1], B = d[i + 2];
       const L = (0.299 * R + 0.587 * G + 0.114 * B) / 255;
       const px = rx + x + 0.5 - icx, py = ry + y + 0.5 - icy;
       const dn = Math.hypot(px, py) / ir;   // 1 = brzeg tęczówki
 
+      if (useHair) {
+        const hx = ((rx + x - hair.x) * hs) | 0, hy = ((ry + y - hair.y) * hs) | 0;
+        if (hx >= 0 && hy >= 0 && hx < hair.size && hy < hair.size) m *= 1 - smoothstep(0.3, 0.65, hair.data[hy * hair.size + hx]);
+      }
+      // Skóra powiek (brzeg maski) i różowy kącik przy nosie zostają naturalne; środek białka zawsze dostaje efekt.
+      if (dn > 1.15) {
+        const edge = 1 - smoothstep(150, 250, mask[i + 3]);
+        const corner = 1 - smoothstep(0.12, 0.28, Math.hypot(rx + x - cornerX, ry + y - cornerY) / eyeW);
+        m *= 1 - 0.95 * Math.max(edge, corner) * smoothstep(rbBase + 18, rbBase + 45, R - B) * smoothstep(0.22, 0.4, L) * smoothstep(1.15, 1.5, dn);
+      }
+      if (m < 0.004) continue;
+
       // Białko: granat, ciemniejący w stronę kącików, z ciemną obwódką przy tęczówce.
-      let k = (0.35 + 0.95 * L) * (1 - 0.55 * smoothstep(1.1, 2.8, dn)) * (1 - 0.45 * Math.exp(-((dn - 1.04) ** 2) / 0.006));
+      const k = (0.35 + 0.95 * L) * (1 - 0.55 * smoothstep(1.1, 2.8, dn)) * (1 - 0.45 * Math.exp(-((dn - 1.04) ** 2) / 0.006));
       let oR = sclera[0] * k, oG = sclera[1] * k, oB = sclera[2] * k;
 
       // Tęczówka: jasna, nasycona, z włóknami i jaśniejszym pierścieniem przy źrenicy.
@@ -443,19 +603,15 @@ function processEye(e, n, w, h, base, strength, irisAmt) {
         const v = (0.45 + 0.75 * L) * fibre * crypt * collar * limbus * irisGain;
         oR += (iris[0] * v - oR) * wI; oG += (iris[1] * v - oG) * wI; oB += (iris[2] * v - oB) * wI;
       }
-
       // Źrenica: prawie czarna.
       const wP = smoothstep(0.47, 0.37, dn);
       if (wP > 0) {
         const v = 0.6 + 0.8 * L;
         oR += (pupil[0] * v - oR) * wP; oG += (pupil[1] * v - oG) * wP; oB += (pupil[2] * v - oB) * wP;
       }
-
       // Odblaski światła na tęczówce i źrenicy zostają jasne.
       const spec = smoothstep(0.58, 0.88, L) * smoothstep(0.98, 0.85, dn) * 0.9;
-      if (spec > 0) {
-        oR += (R * 0.75 + 30 - oR) * spec; oG += (G * 0.85 + 30 - oG) * spec; oB += (Math.max(B, 220) - oB) * spec;
-      }
+      if (spec > 0) { oR += (R * 0.75 + 30 - oR) * spec; oG += (G * 0.85 + 30 - oG) * spec; oB += (Math.max(B, 220) - oB) * spec; }
 
       d[i] = R + (oR - R) * m;
       d[i + 1] = G + (oG - G) * m;
@@ -484,12 +640,12 @@ function drawGlow(w, h, base, glowAmt) {
   geo.forEach((g, n) => {
     if (!eyeAlpha[n]) return;
     fxc.globalAlpha = eyeAlpha[n];
-    fxc.beginPath(); g.pts.forEach(([x, y], k) => (k ? fxc.lineTo(x, y) : fxc.moveTo(x, y))); fxc.closePath(); fxc.fill();
+    smoothEyePath(fxc, g.pts); fxc.fill();
   });
   fxc.globalAlpha = 1;
   fxc.globalCompositeOperation = "destination-out";
   fxc.filter = `blur(${Math.max(1, eyeW * 0.04)}px)`;
-  geo.forEach((g) => { fxc.beginPath(); g.pts.forEach(([x, y], k) => (k ? fxc.lineTo(x, y) : fxc.moveTo(x, y))); fxc.closePath(); fxc.fill(); });
+  geo.forEach((g) => { smoothEyePath(fxc, g.pts); fxc.fill(); });
   if (ui.cover.checked && hands.length) drawHandMask(fxc);
   fxc.restore();
   ctx.save();
@@ -499,32 +655,339 @@ function drawGlow(w, h, base, glowAmt) {
   ctx.restore();
 }
 
+// ---------- segmentacja: włosy przy oczach i sylwetka do tła ----------
+function segmentHair(now) {
+  if (!hairSeg || !smoothed[33] || !head.vx) return;
+  const io = Math.hypot(head.vx, head.vy);
+  const s = Math.round(io * 3.4), x = Math.round(head.cx - s / 2), y = Math.round(head.cy - s * 0.45);
+  hrc.fillStyle = "#000"; hrc.fillRect(0, 0, 256, 256);
+  hrc.drawImage(frameC, x, y, s, s, 0, 0, 256, 256);
+  try {
+    hairSeg.segment(hairC, (res) => {
+      const m = res.confidenceMasks;
+      if (!m || m.length < 2) return;
+      const arr = m[1].getAsFloat32Array();                 // 1 = włosy
+      const acc = m.length > 5 ? m[5].getAsFloat32Array() : null;   // 5 = dodatki (np. oprawki okularów)
+      const data = new Float32Array(arr.length);
+      for (let i = 0; i < arr.length; i++) data[i] = acc ? Math.max(arr[i], acc[i] * 0.8) : arr[i];
+      hair = { data, x, y, s, size: m[1].width, t: now };
+    });
+  } catch (e) { console.warn(e); }
+}
+
+function segmentPerson(now) {
+  if (!personSeg) return;
+  sgc.drawImage(frameC, 0, 0, segC.width, segC.height);
+  try {
+    personSeg.segmentForVideo(segC, now, (res) => {
+      const m = res.confidenceMasks;
+      if (!m || !m.length) return;
+      const arr = m[m.length - 1].getAsFloat32Array();   // ostatnia maska = osoba
+      const n = arr.length;
+      if (!personMask || personMask.length !== n) { personMask = new Float32Array(n); personReady = false; }
+      const img = psc.createImageData(m[0].width, m[0].height), d = img.data;
+      const keep = personReady ? 0.35 : 0;              // lekkie wygładzenie w czasie – mniej migotania krawędzi
+      for (let i = 0; i < n; i++) {
+        const v = smoothstep(0.25, 0.75, arr[i]);
+        const a = (personMask[i] = personMask[i] * keep + v * (1 - keep));
+        d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 255; d[i * 4 + 3] = a * 255;
+      }
+      if (personC.width !== m[0].width || personC.height !== m[0].height) { personC.width = m[0].width; personC.height = m[0].height; }
+      psc.putImageData(img, 0, 0);
+      personReady = true;
+    });
+  } catch (e) { console.warn(e); }
+}
+
+// ---------- tła ----------
+function rng(seed) {
+  return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+function drawOffice(c, Wd, Hd) {
+  const r = rng(7), u = Hd / 100;          // u = 1% wysokości
+  const wallB = Hd * 0.7, ceil = Hd * 0.12;
+  // ściana
+  let g = c.createLinearGradient(0, 0, 0, wallB);
+  g.addColorStop(0, "#d6ccb1"); g.addColorStop(1, "#c3b796");
+  c.fillStyle = g; c.fillRect(0, 0, Wd, wallB);
+  // sufit podwieszany z kasetonami i świetlówkami
+  c.fillStyle = "#e9e5d9"; c.fillRect(0, 0, Wd, ceil);
+  c.strokeStyle = "rgba(120,112,95,.45)"; c.lineWidth = Math.max(1, u * 0.25);
+  for (let i = -2; i <= 10; i++) { const x = (Wd / 8) * i; c.beginPath(); c.moveTo(x + (x - Wd / 2) * -0.15, 0); c.lineTo(x, ceil); c.stroke(); }
+  for (const yy of [ceil * 0.4, ceil * 0.75]) { c.beginPath(); c.moveTo(0, yy); c.lineTo(Wd, yy); c.stroke(); }
+  for (const lx of [0.18, 0.6]) {
+    const x0 = Wd * lx, lw = Wd * 0.17;
+    c.fillStyle = "#fffef4"; c.fillRect(x0, ceil * 0.42, lw, ceil * 0.32);
+    g = c.createRadialGradient(x0 + lw / 2, ceil, 0, x0 + lw / 2, ceil, Hd * 0.45);
+    g.addColorStop(0, "rgba(255,252,232,.38)"); g.addColorStop(1, "rgba(255,252,232,0)");
+    c.fillStyle = g; c.fillRect(0, ceil, Wd, wallB - ceil);
+  }
+  g = c.createLinearGradient(0, ceil, 0, ceil + u * 3);
+  g.addColorStop(0, "rgba(60,50,30,.25)"); g.addColorStop(1, "rgba(60,50,30,0)");
+  c.fillStyle = g; c.fillRect(0, ceil, Wd, u * 3);
+  // wykładzina
+  g = c.createLinearGradient(0, wallB, 0, Hd);
+  g.addColorStop(0, "#5b6064"); g.addColorStop(1, "#42464a");
+  c.fillStyle = g; c.fillRect(0, wallB, Wd, Hd - wallB);
+  for (let i = 0; i < (Wd * Hd) / 900; i++) {
+    c.fillStyle = `rgba(${r() < 0.5 ? "255,255,255" : "0,0,0"},${0.05 + r() * 0.06})`;
+    c.fillRect(r() * Wd, wallB + r() * (Hd - wallB), u * 0.3, u * 0.3);
+  }
+  c.fillStyle = "#857a62"; c.fillRect(0, wallB - u * 1.2, Wd, u * 1.2);
+  // okno z żaluzjami
+  const wx = Wd * 0.71, ww = Wd * 0.25, wy = Hd * 0.18, wh = Hd * 0.38;
+  c.fillStyle = "#dcd7c9"; c.fillRect(wx - u, wy - u, ww + 2 * u, wh + 2 * u);
+  g = c.createLinearGradient(wx, wy, wx + ww, wy + wh);
+  g.addColorStop(0, "#eef4f6"); g.addColorStop(1, "#c4d5dc");
+  c.fillStyle = g; c.fillRect(wx, wy, ww, wh);
+  for (let yy = wy; yy < wy + wh * 0.82; yy += u * 1.6) {
+    c.fillStyle = "rgba(248,246,238,.95)"; c.fillRect(wx, yy, ww, u * 1.05);
+    c.fillStyle = "rgba(120,115,100,.25)"; c.fillRect(wx, yy + u * 1.05, ww, u * 0.2);
+  }
+  // szafki na dokumenty
+  const cab = (x0, cw, top, col, drawers) => {
+    const h0 = wallB + u * 4 - top;
+    g = c.createLinearGradient(x0, 0, x0 + cw, 0);
+    g.addColorStop(0, col[0]); g.addColorStop(1, col[1]);
+    c.fillStyle = g; c.fillRect(x0, top, cw, h0);
+    for (let k = 0; k < drawers; k++) {
+      const dy = top + (h0 / drawers) * k;
+      c.strokeStyle = "rgba(0,0,0,.25)"; c.lineWidth = u * 0.25;
+      c.strokeRect(x0 + u * 0.6, dy + u * 0.6, cw - u * 1.2, h0 / drawers - u * 1.2);
+      c.fillStyle = "#3d3f42"; c.fillRect(x0 + cw * 0.38, dy + u * 2.2, cw * 0.24, u * 0.9);
+      c.fillStyle = "#f2efe6"; c.fillRect(x0 + cw * 0.42, dy + u * 3.6, cw * 0.16, u * 1.2);
+    }
+  };
+  cab(Wd * 0.02, Wd * 0.11, Hd * 0.36, ["#8c8f95", "#6f7278"], 4);
+  cab(Wd * 0.13, Wd * 0.1, Hd * 0.45, ["#a6a090", "#8b8574"], 3);
+  // tablica suchościeralna z bazgrołami
+  const bx = Wd * 0.26, bw = Wd * 0.25, by = Hd * 0.19, bh = Hd * 0.2;
+  c.fillStyle = "#b9bcbf"; c.fillRect(bx - u * 0.8, by - u * 0.8, bw + u * 1.6, bh + u * 1.6);
+  c.fillStyle = "#f5f6f3"; c.fillRect(bx, by, bw, bh);
+  c.lineWidth = u * 0.35; c.lineCap = "round";
+  for (let k = 0; k < 9; k++) {
+    c.strokeStyle = ["rgba(30,60,160,.6)", "rgba(180,30,30,.55)", "rgba(20,20,20,.55)"][k % 3];
+    c.beginPath();
+    let x = bx + bw * (0.08 + r() * 0.6), y = by + bh * (0.15 + r() * 0.7);
+    c.moveTo(x, y);
+    for (let j = 0; j < 5; j++) { x += bw * (0.02 + r() * 0.07); c.quadraticCurveTo(x - bw * 0.02, y + (r() - 0.5) * bh * 0.18, x, y + (r() - 0.5) * bh * 0.08); }
+    c.stroke();
+  }
+  c.fillStyle = "#9da1a5"; c.fillRect(bx, by + bh + u * 0.8, bw, u * 0.9);
+  // zegar
+  const cx = Wd * 0.585, cy = Hd * 0.215, cr = u * 4.5;
+  c.fillStyle = "#26282b"; c.beginPath(); c.arc(cx, cy, cr * 1.12, 0, Math.PI * 2); c.fill();
+  c.fillStyle = "#fbfaf5"; c.beginPath(); c.arc(cx, cy, cr, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = "#333"; c.lineWidth = u * 0.3;
+  for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; c.beginPath(); c.moveTo(cx + Math.cos(a) * cr * 0.8, cy + Math.sin(a) * cr * 0.8); c.lineTo(cx + Math.cos(a) * cr * 0.92, cy + Math.sin(a) * cr * 0.92); c.stroke(); }
+  c.lineWidth = u * 0.5; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + cr * 0.45, cy - cr * 0.2); c.stroke();
+  c.lineWidth = u * 0.35; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx - cr * 0.15, cy - cr * 0.72); c.stroke();
+  // obrazek w ramce
+  const fx0 = Wd * 0.55, fy0 = Hd * 0.31, fw = Wd * 0.1, fh = Hd * 0.15;
+  c.fillStyle = "#3b2f23"; c.fillRect(fx0, fy0, fw, fh);
+  g = c.createLinearGradient(0, fy0, 0, fy0 + fh);
+  g.addColorStop(0, "#9cc3dc"); g.addColorStop(1, "#e8d9b5");
+  c.fillStyle = g; c.fillRect(fx0 + u, fy0 + u, fw - 2 * u, fh - 2 * u);
+  c.fillStyle = "#5d6f62"; c.beginPath(); c.moveTo(fx0 + u, fy0 + fh - u); c.lineTo(fx0 + fw * 0.4, fy0 + fh * 0.4); c.lineTo(fx0 + fw * 0.65, fy0 + fh * 0.65); c.lineTo(fx0 + fw * 0.8, fy0 + fh * 0.5); c.lineTo(fx0 + fw - u, fy0 + fh - u); c.fill();
+  // monitory zza ścianek boksów
+  const mon = (x0, mw) => {
+    c.fillStyle = "#d4ccb6"; c.fillRect(x0, Hd * 0.47, mw, Hd * 0.09);
+    c.fillStyle = "#24343a"; c.fillRect(x0 + mw * 0.1, Hd * 0.48, mw * 0.8, Hd * 0.065);
+    c.fillStyle = "rgba(120,200,230,.15)"; c.fillRect(x0 + mw * 0.1, Hd * 0.48, mw * 0.8, Hd * 0.03);
+  };
+  mon(Wd * 0.36, Wd * 0.075); mon(Wd * 0.79, Wd * 0.07);
+  // ścianki boksów
+  for (let k = 0; k < 6; k++) {
+    const px0 = Wd * (0.25 + k * 0.155), pw = Wd * 0.15, top = Hd * 0.54;
+    g = c.createLinearGradient(px0, 0, px0 + pw, 0);
+    g.addColorStop(0, "#7f8994"); g.addColorStop(1, "#6d7681");
+    c.fillStyle = g; c.fillRect(px0, top, pw, Hd * 0.3);
+    c.fillStyle = "rgba(255,255,255,.04)";
+    for (let x = px0; x < px0 + pw; x += u * 0.7) c.fillRect(x, top, u * 0.2, Hd * 0.3);
+    c.fillStyle = "#515860"; c.fillRect(px0, top - u * 0.9, pw, u * 1.2);
+  }
+  // kubek i roślinka
+  c.fillStyle = "#f3efe6"; c.fillRect(Wd * 0.47, Hd * 0.5, u * 2.4, u * 3);
+  const potX = Wd * 0.93, potY = Hd * 0.66;
+  c.fillStyle = "#8a4b2d"; c.beginPath(); c.moveTo(potX - u * 3.5, potY); c.lineTo(potX + u * 3.5, potY); c.lineTo(potX + u * 2.6, potY + u * 7); c.lineTo(potX - u * 2.6, potY + u * 7); c.fill();
+  for (let k = 0; k < 14; k++) {
+    const a = -Math.PI / 2 + (r() - 0.5) * 2.4, len = u * (7 + r() * 9);
+    c.fillStyle = `hsl(${105 + r() * 30}, ${35 + r() * 20}%, ${22 + r() * 15}%)`;
+    c.save(); c.translate(potX, potY); c.rotate(a);
+    c.beginPath(); c.ellipse(len / 2, 0, len / 2, u * 1.3, 0, 0, Math.PI * 2); c.fill(); c.restore();
+  }
+  // ciepłe światło jarzeniówek i winieta
+  c.fillStyle = "rgba(255,246,214,.07)"; c.fillRect(0, 0, Wd, Hd);
+  g = c.createRadialGradient(Wd / 2, Hd * 0.45, Hd * 0.3, Wd / 2, Hd * 0.45, Hd * 1.1);
+  g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(20,15,5,.45)");
+  c.fillStyle = g; c.fillRect(0, 0, Wd, Hd);
+}
+
+function drawArrakis(c, Wd, Hd) {
+  const r = rng(42), u = Hd / 100;
+  const horizon = Hd * 0.56;
+  let g = c.createLinearGradient(0, 0, 0, horizon);
+  g.addColorStop(0, "#9c5631"); g.addColorStop(0.5, "#df9a5c"); g.addColorStop(1, "#f6d29a");
+  c.fillStyle = g; c.fillRect(0, 0, Wd, Hd);
+  // słońce i dwa księżyce
+  const sx = Wd * 0.78, sy = Hd * 0.2;
+  g = c.createRadialGradient(sx, sy, 0, sx, sy, Hd * 0.6);
+  g.addColorStop(0, "rgba(255,248,222,.95)"); g.addColorStop(0.08, "rgba(255,236,190,.7)"); g.addColorStop(1, "rgba(255,220,160,0)");
+  c.fillStyle = g; c.fillRect(0, 0, Wd, Hd);
+  const moon = (x, y, rad, a) => {
+    g = c.createRadialGradient(x - rad * 0.3, y - rad * 0.3, rad * 0.1, x, y, rad);
+    g.addColorStop(0, `rgba(250,240,225,${a})`); g.addColorStop(1, `rgba(220,200,180,${a * 0.6})`);
+    c.fillStyle = g; c.beginPath(); c.arc(x, y, rad, 0, Math.PI * 2); c.fill();
+    c.fillStyle = `rgba(160,130,110,${a * 0.35})`;
+    for (let k = 0; k < 4; k++) { c.beginPath(); c.arc(x + (r() - 0.5) * rad, y + (r() - 0.5) * rad, rad * (0.1 + r() * 0.15), 0, Math.PI * 2); c.fill(); }
+  };
+  moon(Wd * 0.2, Hd * 0.15, u * 5.5, 0.55);
+  moon(Wd * 0.29, Hd * 0.25, u * 2.6, 0.45);
+  // odległe skały
+  const mesa = (y0, col, rough) => {
+    c.fillStyle = col; c.beginPath(); c.moveTo(0, Hd);
+    let x = 0, y = y0;
+    c.lineTo(0, y);
+    while (x < Wd) {
+      x += Wd * (0.01 + r() * 0.04);
+      if (r() < 0.25) y = y0 - u * (r() * rough);
+      c.lineTo(x, y);
+    }
+    c.lineTo(Wd, Hd); c.fill();
+  };
+  mesa(horizon - u * 1, "rgba(150,90,60,.45)", 9);
+  mesa(horizon + u * 1.5, "rgba(120,68,42,.6)", 6);
+  // wydmy – kilka warstw, bliżej jaśniejsze i wyższe
+  const layers = [
+    { y: 0.6, a: 2.2, top: "#e8b277", bot: "#c27c47" },
+    { y: 0.68, a: 3.5, top: "#efbc80", bot: "#b86f3c" },
+    { y: 0.78, a: 5, top: "#f3c58a", bot: "#a85f31" },
+    { y: 0.9, a: 6.5, top: "#f7cf96", bot: "#9a542a" },
+  ];
+  for (const L of layers) {
+    const f1 = 1 + r() * 2, f2 = 3 + r() * 3, p1 = r() * 6, p2 = r() * 6;
+    const ridge = (x) => Hd * L.y - u * L.a * (Math.sin((x / Wd) * Math.PI * f1 + p1) * 1.2 + Math.sin((x / Wd) * Math.PI * f2 + p2) * 0.5);
+    g = c.createLinearGradient(0, Hd * L.y - u * L.a * 2, 0, Hd);
+    g.addColorStop(0, L.top); g.addColorStop(1, L.bot);
+    c.fillStyle = g; c.beginPath(); c.moveTo(0, Hd);
+    for (let x = 0; x <= Wd; x += Wd / 120) c.lineTo(x, ridge(x));
+    c.lineTo(Wd, Hd); c.fill();
+    c.strokeStyle = "rgba(255,238,200,.55)"; c.lineWidth = u * 0.35; c.beginPath();
+    for (let x = 0; x <= Wd; x += Wd / 120) x ? c.lineTo(x, ridge(x)) : c.moveTo(x, ridge(x));
+    c.stroke();
+    // cień po zawietrznej stronie grzbietu
+    c.fillStyle = "rgba(110,55,25,.18)"; c.beginPath(); c.moveTo(0, ridge(0));
+    for (let x = 0; x <= Wd; x += Wd / 120) c.lineTo(x, ridge(x) + u * 0.5);
+    for (let x = Wd; x >= 0; x -= Wd / 120) c.lineTo(x, ridge(x) + u * (2.5 + 2 * Math.max(0, Math.sin((x / Wd) * Math.PI * f2 + p2))));
+    c.fill();
+  }
+  // zmarszczki piasku na pierwszym planie
+  c.strokeStyle = "rgba(140,80,40,.18)"; c.lineWidth = u * 0.25;
+  for (let k = 0; k < 40; k++) {
+    const y = Hd * (0.86 + r() * 0.13), x = r() * Wd, l = Wd * (0.04 + r() * 0.08);
+    c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + l / 2, y - u * 0.8, x + l, y); c.stroke();
+  }
+  // gorące powietrze nad horyzontem
+  g = c.createLinearGradient(0, horizon - u * 8, 0, horizon + u * 10);
+  g.addColorStop(0, "rgba(246,212,156,0)"); g.addColorStop(0.5, "rgba(246,212,156,.35)"); g.addColorStop(1, "rgba(246,212,156,0)");
+  c.fillStyle = g; c.fillRect(0, horizon - u * 8, Wd, u * 18);
+}
+
+function drawGreen(c, Wd, Hd) { c.fillStyle = "#00b140"; c.fillRect(0, 0, Wd, Hd); }
+
+const BG_DRAW = { office: drawOffice, arrakis: drawArrakis, green: drawGreen };
+let bgBuilt = "";
+function buildBackground() {
+  const w = W(), h = H(), key = `${bgMode}:${w}x${h}`;
+  if (bgBuilt === key) return;
+  bgC.width = bgDynC.width = w; bgC.height = bgDynC.height = h;
+  if (BG_DRAW[bgMode]) {
+    const [tmp, tc] = canvas(w, h);
+    BG_DRAW[bgMode](tc, w, h);
+    bgc.filter = bgMode === "office" ? `blur(${Math.max(1, h / 400)}px)` : "none";   // lekka głębia ostrości
+    bgc.drawImage(tmp, 0, 0);
+    bgc.filter = "none";
+  } else if (bgMode === "custom" && customC.width > 1) {
+    const s = Math.max(w / customC.width, h / customC.height);
+    bgc.drawImage(customC, (w - customC.width * s) / 2, (h - customC.height * s) / 2, customC.width * s, customC.height * s);
+  }
+  bgBuilt = key;
+}
+
+// Unoszący się piasek na Arrakis.
+const sand = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), v: 0.0015 + Math.random() * 0.004, l: 0.5 + Math.random() }));
+function drawBackgroundLayer(target) {
+  const w = W(), h = H();
+  if (bgMode === "blur") {
+    blc.filter = "blur(3px)";
+    blc.drawImage(frameC, 0, 0, blurC.width, blurC.height);
+    blc.filter = "none";
+    target.drawImage(blurC, 0, 0, w, h);
+    return;
+  }
+  buildBackground();
+  if (bgMode !== "arrakis") { target.drawImage(bgC, 0, 0); return; }
+  bdc.drawImage(bgC, 0, 0);
+  bdc.strokeStyle = "rgba(245,210,160,.35)"; bdc.lineWidth = Math.max(1, h / 500);
+  bdc.beginPath();
+  for (const p of sand) {
+    p.x += p.v; if (p.x > 1.05) { p.x = -0.05; p.y = 0.45 + Math.random() * 0.55; }
+    const x = p.x * w, y = p.y * h + Math.sin(p.x * 20 + p.l * 5) * h * 0.005;
+    bdc.moveTo(x, y); bdc.lineTo(x + p.l * h * 0.012, y + h * 0.001);
+  }
+  bdc.stroke();
+  target.drawImage(bgDynC, 0, 0);
+}
+
+// ---------- render ----------
 function render(w, h) {
   ctx.drawImage(frameC, 0, 0);
-  if (!(eyeAlpha[0] || eyeAlpha[1]) || !head.vx) return;
-  const base = hexToRgb(ui.color.value);
-  const strength = +ui.strength.value;
-  EYES.forEach((e, n) => processEye(e, n, w, h, base, strength, +ui.iris.value));
-  drawGlow(w, h, base, +ui.glow.value * Math.max(eyeAlpha[0], eyeAlpha[1]));
+  if (comparing) return;
+  if (ui.effect.checked && (eyeAlpha[0] || eyeAlpha[1]) && head.vx) {
+    const base = hexToRgb(ui.color.value);
+    EYES.forEach((e, n) => processEye(e, n, w, h, base, val("strength"), val("iris")));
+    drawGlow(w, h, base, val("glow") * Math.max(eyeAlpha[0], eyeAlpha[1]));
+  }
+  if (bgMode !== "none" && personReady) {
+    ctx.save();
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.drawImage(personC, 0, 0, w, h);
+    ctx.globalCompositeOperation = "destination-over";
+    drawBackgroundLayer(ctx);
+    ctx.restore();
+  }
 }
 
 // ---------- pętla ----------
+let fpsCount = 0, fpsT = performance.now();
 function frame() {
   if (video.readyState >= 2 && out.width && video.currentTime !== lastVideoTime) {
     lastVideoTime = video.currentTime;
-    videoFrameNo++;
-    const w = out.width, h = out.height;
+    frameNo++;
+    const w = out.width, h = out.height, eco = ui.eco.checked;
     frc.drawImage(video, 0, 0, w, h);
     const now = performance.now();
     let newFace = false;
     if (landmarker) {
       try {
-        const lm = (landmarker.detectForVideo(frameC, now).faceLandmarks || [])[0];
-        if (lm && lm.length >= 478) { rawFace = lm; lastSeen = now; newFace = true; }
+        const res = landmarker.detectForVideo(frameC, now);
+        const lm = (res.faceLandmarks || [])[0];
+        if (lm && lm.length >= 478) {
+          rawFace = lm; lastSeen = now; newFace = true;
+          const cats = res.faceBlendshapes?.[0]?.categories;
+          if (cats) {
+            const get = (name) => cats.find((c) => c.categoryName === name)?.score ?? 0;
+            blinks = [get("eyeBlinkLeft"), get("eyeBlinkRight")];
+          }
+        }
       } catch (e) { console.warn(e); }
     }
-    // Dłonie sprawdzamy co drugą klatkę i tylko gdy jest twarz – oszczędza to moc komputera.
-    if (handLandmarker && ui.cover.checked && rawFace && videoFrameNo % 2 === 0) {
+    const needFace = ui.effect.checked && rawFace && now - lastSeen < 1000;
+    // Cięższe modele nie w każdej klatce – oszczędza to moc komputera.
+    if (handLandmarker && ui.cover.checked && needFace && frameNo % (eco ? 3 : 2) === 0) {
       try {
         const r = handLandmarker.detectForVideo(frameC, now);
         hands = (r.landmarks || []).map((hl) => hl.map((p) => [p.x * w, p.y * h]));
@@ -532,47 +995,106 @@ function frame() {
       } catch (e) { console.warn(e); }
     }
     updateTracking(now, w, h, newFace);
+    if (hairSeg && ui.hair.checked && needFace && frameNo % (eco ? 4 : 2) === 1) segmentHair(now);
+    if (personSeg && bgMode !== "none" && frameNo % (eco ? 2 : 1) === 0) segmentPerson(now);
     render(w, h);
+
+    fpsCount++;
+    if (now - fpsT > 1000) {
+      $("fpsChip").textContent = `${Math.round((fpsCount * 1000) / (now - fpsT))} kl./s`;
+      fpsCount = 0; fpsT = now;
+      const ok = rawFace && now - lastSeen < 500;
+      $("faceChip").classList.toggle("ok", !!ok);
+      $("faceText").textContent = ok ? "Twarz wykryta" : "Szukam twarzy…";
+    }
   }
   requestAnimationFrame(frame);
 }
 
-// ---------- start ----------
+// ---------- kamera ----------
+function setStatus(text, spinner = true) {
+  $("statusText").textContent = text || "";
+  $("status").querySelector(".spinner").style.display = spinner ? "" : "none";
+  $("status").classList.toggle("hidden", !text);
+}
+async function listCameras(selectedId) {
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+  const sel = $("camera");
+  sel.innerHTML = "";
+  devices.forEach((d, i) => {
+    const o = document.createElement("option");
+    o.value = d.deviceId; o.textContent = d.label || `Kamera ${i + 1}`;
+    if (d.deviceId === selectedId) o.selected = true;
+    sel.appendChild(o);
+  });
+}
+async function startCamera(deviceId) {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  const hRes = +ui.res.value, wRes = Math.round((hRes * 16) / 9);
+  const vc = { width: { ideal: wRes }, height: { ideal: hRes }, frameRate: { ideal: 30 } };
+  if (deviceId) vc.deviceId = { exact: deviceId };
+  stream = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false });
+  video.srcObject = stream;
+  await video.play();
+  const w = video.videoWidth, h = video.videoHeight;
+  out.width = fx.width = frameC.width = w;
+  out.height = fx.height = frameC.height = h;
+  segC.height = Math.max(64, Math.round((256 * h) / w));
+  blurC.height = Math.max(24, Math.round((160 * h) / w));
+  lastVideoTime = -1; rawFace = null; hair = null; personReady = false; personMask = null; bgBuilt = "";
+  resetSmoothing();
+  await listCameras(stream.getVideoTracks()[0].getSettings().deviceId);
+}
+
+// ---------- modele ----------
+let files = null;
+const loading = new Set();
+function showLoading() {
+  const chip = $("loadChip");
+  chip.classList.toggle("hidden", !loading.size);
+  chip.innerHTML = loading.size ? `<span class="dot"></span>Ładuję: ${[...loading].join(", ")}…` : "";
+}
+async function createTask(Task, name, opts) {
+  loading.add(name); showLoading();
+  try {
+    try { return await Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate: "GPU" } }); }
+    catch { return await Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate: "CPU" } }); }
+  } catch (e) { console.warn("Nie wczytano modelu:", name, e); return null; }
+  finally { loading.delete(name); showLoading(); }
+}
+let handP = null, personP = null, hairP = null;
+function ensureOptionalModels() {
+  if (!files) return;
+  if (ui.cover.checked && !handP) handP = createTask(HandLandmarker, "dłonie", {
+    baseOptions: { modelAssetPath: HAND_MODEL }, runningMode: "VIDEO", numHands: 2,
+    minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+  }).then((t) => (handLandmarker = t));
+  if (bgMode !== "none" && !personP) personP = createTask(ImageSegmenter, "tło", {
+    baseOptions: { modelAssetPath: PERSON_MODEL }, runningMode: "VIDEO",
+    outputConfidenceMasks: true, outputCategoryMask: false,
+  }).then((t) => (personSeg = t));
+  if (ui.hair.checked && !hairP) hairP = createTask(ImageSegmenter, "włosy", {
+    baseOptions: { modelAssetPath: HAIR_MODEL }, runningMode: "IMAGE",
+    outputConfidenceMasks: true, outputCategoryMask: false,
+  }).then((t) => (hairSeg = t));
+}
+
 async function init() {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    setStatus("Ta przeglądarka nie obsługuje kamery. Użyj Chrome, Edge lub Firefoksa.");
-    return;
-  }
+  loadSettings();
+  bindUI();
+  if (!navigator.mediaDevices?.getUserMedia) { setStatus("Ta przeglądarka nie obsługuje kamery. Użyj Chrome lub Edge.", false); return; }
   try {
     setStatus("Ładowanie modelu twarzy…");
-    const files = await FilesetResolver.forVisionTasks(WASM_URL);
-    const opts = (delegate) => ({
-      baseOptions: { modelAssetPath: MODEL_URL, delegate },
-      runningMode: "VIDEO",
-      numFaces: 1,
-      minFaceDetectionConfidence: 0.5,
-      minFacePresenceConfidence: 0.3,
-      minTrackingConfidence: 0.3,
-      outputFaceBlendshapes: false,
+    files = await FilesetResolver.forVisionTasks(WASM_URL);
+    landmarker = await createTask(FaceLandmarker, "twarz", {
+      baseOptions: { modelAssetPath: FACE_MODEL }, runningMode: "VIDEO", numFaces: 1,
+      minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.3, minTrackingConfidence: 0.3,
+      outputFaceBlendshapes: true,
     });
-    try {
-      landmarker = await FaceLandmarker.createFromOptions(files, opts("GPU"));
-    } catch {
-      landmarker = await FaceLandmarker.createFromOptions(files, opts("CPU"));
-    }
-    // Model dłoni jest opcjonalny – jeśli się nie wczyta, zostaje samo sprawdzanie źrenic.
-    const handOpts = (delegate) => ({
-      baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate },
-      runningMode: "VIDEO", numHands: 2,
-      minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
-    });
-    HandLandmarker.createFromOptions(files, handOpts("GPU"))
-      .catch(() => HandLandmarker.createFromOptions(files, handOpts("CPU")))
-      .then((hl) => { handLandmarker = hl; })
-      .catch((e) => console.warn("Brak modelu dłoni:", e));
+    if (!landmarker) throw new Error("brak modelu twarzy");
   } catch (e) {
     console.error(e);
-    setStatus("Nie udało się pobrać modelu. Sprawdź połączenie z internetem i odśwież stronę.");
+    setStatus("Nie udało się pobrać modelu. Sprawdź internet i odśwież stronę.", false);
     return;
   }
   try {
@@ -581,45 +1103,106 @@ async function init() {
     setStatus("");
   } catch (e) {
     console.error(e);
-    setStatus("Brak dostępu do kamery. Zezwól na kamerę w przeglądarce i odśwież stronę.");
+    setStatus("Brak dostępu do kamery. Zezwól na kamerę w przeglądarce (ikona kamery na pasku adresu) i odśwież stronę.", false);
     return;
   }
+  ensureOptionalModels();
   requestAnimationFrame(frame);
 }
 
-$("camera").addEventListener("change", (e) => startCamera(e.target.value).catch((err) => {
-  console.error(err); setStatus("Nie można włączyć tej kamery.");
-}));
-
-const applyMirror = () => { out.style.transform = ui.mirror.checked ? "scaleX(-1)" : ""; };
-ui.mirror.addEventListener("change", applyMirror);
-applyMirror();
-
-$("snap").addEventListener("click", () => {
-  const shot = document.createElement("canvas");
-  shot.width = out.width; shot.height = out.height;
-  const sc = shot.getContext("2d");
-  if (ui.mirror.checked) sc.setTransform(-1, 0, 0, 1, out.width, 0);
-  sc.drawImage(out, 0, 0);
-  shot.toBlob((blob) => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `oczy-ibadu-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }, "image/png");
-});
-
-const togglePanel = () => $("panel").classList.toggle("hidden");
-const toggleFull = () => document.fullscreenElement
-  ? document.exitFullscreen() : document.documentElement.requestFullscreen();
-$("hide").addEventListener("click", togglePanel);
-$("full").addEventListener("click", toggleFull);
-document.addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
-  if (e.key === "h" || e.key === "H") togglePanel();
-  if (e.key === "f" || e.key === "F") toggleFull();
-});
+// ---------- interfejs ----------
+function updateOutputs() {
+  for (const o of document.querySelectorAll("output[for]")) o.textContent = `${Math.round(val(o.htmlFor) * 100)}%`;
+  for (const s of document.querySelectorAll(".swatch")) s.classList.toggle("active", s.dataset.color === ui.color.value);
+  for (const t of document.querySelectorAll(".tile")) t.classList.toggle("active", t.dataset.bg === bgMode);
+  out.style.transform = ui.mirror.checked ? "scaleX(-1)" : "";
+}
+function setBg(mode) {
+  bgMode = mode; bgBuilt = ""; personReady = false; personMask = null;
+  ensureOptionalModels(); updateOutputs(); saveSettings();
+}
+function drawThumbs() {
+  for (const t of document.querySelectorAll(".tile")) {
+    const c = t.querySelector("canvas"); if (!c) continue;
+    c.width = 192; c.height = 120;
+    const g = c.getContext("2d");
+    if (BG_DRAW[t.dataset.bg]) BG_DRAW[t.dataset.bg](g, 192, 120);
+    if (t.dataset.bg === "blur") {
+      const gr = g.createLinearGradient(0, 0, 192, 120);
+      gr.addColorStop(0, "#5a4a3a"); gr.addColorStop(1, "#2a3448");
+      g.fillStyle = gr; g.fillRect(0, 0, 192, 120);
+      g.filter = "blur(6px)";
+      for (let k = 0; k < 6; k++) { g.fillStyle = `hsla(${30 + k * 40},40%,60%,.6)`; g.beginPath(); g.arc(20 + k * 30, 40 + (k % 3) * 20, 18, 0, 7); g.fill(); }
+      g.filter = "none";
+    }
+    if (t.dataset.bg === "custom" && customC.width > 1) {
+      const s = Math.max(192 / customC.width, 120 / customC.height);
+      g.drawImage(customC, (192 - customC.width * s) / 2, (120 - customC.height * s) / 2, customC.width * s, customC.height * s);
+      $("customIcon").style.display = "none";
+    }
+  }
+}
+function bindUI() {
+  updateOutputs();
+  drawThumbs();
+  for (const id of SETTINGS) ui[id].addEventListener("input", () => { updateOutputs(); saveSettings(); });
+  for (const id of ["cover", "hair"]) ui[id].addEventListener("change", ensureOptionalModels);
+  ui.res.addEventListener("change", () => startCamera($("camera").value).catch(() => setStatus("Kamera nie obsługuje tej rozdzielczości.", false)));
+  $("camera").addEventListener("change", (e) => startCamera(e.target.value).catch((err) => { console.error(err); setStatus("Nie można włączyć tej kamery.", false); }));
+  $("swatches").addEventListener("click", (e) => {
+    const c = e.target.dataset?.color; if (!c) return;
+    ui.color.value = c; updateOutputs(); saveSettings();
+  });
+  $("tiles").addEventListener("click", (e) => {
+    const t = e.target.closest(".tile"); if (!t) return;
+    if (t.dataset.bg === "custom" && (customC.width <= 1 || bgMode === "custom")) { $("customFile").click(); return; }
+    setBg(t.dataset.bg);
+  });
+  $("customFile").addEventListener("change", async (e) => {
+    const f = e.target.files?.[0]; if (!f) return;
+    const img = new Image(); img.src = URL.createObjectURL(f);
+    try { await img.decode(); } catch { return; }
+    const s = Math.min(1, 1920 / img.width);
+    customC.width = Math.round(img.width * s); customC.height = Math.round(img.height * s);
+    cuc.drawImage(img, 0, 0, customC.width, customC.height);
+    URL.revokeObjectURL(img.src);
+    drawThumbs(); setBg("custom");
+  });
+  $("snap").addEventListener("click", () => {
+    const [shot, sc] = canvas(out.width, out.height);
+    if (ui.mirror.checked) sc.setTransform(-1, 0, 0, 1, out.width, 0);
+    sc.drawImage(out, 0, 0);
+    shot.toBlob((blob) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `oczy-ibadu-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }, "image/png");
+  });
+  const setCompare = (v) => { comparing = v; $("compareChip").classList.toggle("hidden", !v); };
+  const cmp = $("compare");
+  cmp.addEventListener("pointerdown", () => setCompare(true));
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) cmp.addEventListener(ev, () => setCompare(false));
+  const togglePanel = () => $("panel").classList.toggle("hidden");
+  const toggleClean = () => document.body.classList.toggle("clean");
+  const toggleFull = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
+  $("hide").addEventListener("click", togglePanel);
+  $("clean").addEventListener("click", toggleClean);
+  $("full").addEventListener("click", toggleFull);
+  document.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" && e.target.type !== "checkbox" && e.target.type !== "range") return;
+    if (e.target.tagName === "SELECT") return;
+    const k = e.key.toLowerCase();
+    if (k === "h") togglePanel();
+    else if (k === "s") toggleClean();
+    else if (k === "f") toggleFull();
+    else if (k === "e") { ui.effect.checked = !ui.effect.checked; saveSettings(); }
+    else if (k === "b") setCompare(true);
+    else if (k === "escape") { document.body.classList.remove("clean"); $("panel").classList.remove("hidden"); }
+  });
+  document.addEventListener("keyup", (e) => { if (e.key.toLowerCase() === "b") setCompare(false); });
+}
 
 init();
 </script>
