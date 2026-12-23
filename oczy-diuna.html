@@ -278,6 +278,7 @@ let hands = [], handsSeen = -1e9;
 let personMask = null, personReady = false;
 let hair = null;            // { data: Float32Array, x, y, s, size, t }
 let comparing = false;
+let src = null;             // klatka, którą właśnie przetwarzamy i rysujemy (wideo albo kopia z wątku modeli)
 const W = () => out.width, H = () => out.height;
 
 // ---------- wygładzanie (filtr One Euro) ----------
@@ -356,7 +357,7 @@ function grabRoi(w, h) {
   const rw = x1 - x0, rh = y1 - y0;
   if (rw < 4 || rh < 4) return null;
   if (roiC.width < rw || roiC.height < rh) { roiC.width = Math.max(roiC.width, rw); roiC.height = Math.max(roiC.height, rh); }
-  roic.drawImage(video, x0, y0, rw, rh, 0, 0, rw, rh);
+  roic.drawImage(src, x0, y0, rw, rh, 0, 0, rw, rh);
   return { x: x0, y: y0, w: rw, h: rh, data: roic.getImageData(0, 0, rw, rh).data };
 }
 function sampleLuma(x, y, r) {
@@ -481,7 +482,7 @@ function updateTracking(now, w, h, newFace) {
   if (!visible && eyeAlpha[0] === 0 && eyeAlpha[1] === 0) resetSmoothing();
   window.__oczy = { faceAge: Math.round(now - lastSeen), eyeAlpha: [...eyeAlpha], covered: [...covered],
     darkRatio: [...darkRatio], hands: hands.length, hair: !!hair, person: personReady, blinkCorr,
-    models: { hand: !!handLandmarker, person: !!personSeg, hair: !!hairSeg, hairWorker: hairWorkerReady }, perf: Object.fromEntries(Object.entries(perf).map(([k, v]) => [k, +v.toFixed(1)])), autoEco };
+    models: { worker: vwReady, hand: !!handLandmarker || vwModels.hands, person: !!personSeg || vwModels.person, hair: !!hairSeg, hairWorker: hairWorkerReady }, perf: Object.fromEntries(Object.entries(perf).map(([k, v]) => [k, +v.toFixed(1)])), autoEco };
 }
 
 window.__oczyDebug = () => ({ hair, head, perf });   // pomoc przy diagnozowaniu
@@ -696,7 +697,11 @@ function drawGlow(w, h, base, glowAmt) {
 // Zwykły (nie modułowy) wątek – działa także, gdy strona jest otwarta prosto z pliku na dysku.
 const HAIR_WORKER_SRC = `
 var module = { exports: {} }, exports = module.exports;
-importScripts("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.cjs");
+for (let i = 0; ; i++) {   // przy chwilowym błędzie sieci próbujemy jeszcze raz
+  try { importScripts("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.cjs"); break; }
+  catch (e) { if (i >= 2) throw e; }
+}
+(() => {   // własny zakres nazw – nie koliduje z nazwami w bibliotece
 const { ImageSegmenter, FilesetResolver } = module.exports;
 let seg = null;
 self.onmessage = async (e) => {
@@ -725,7 +730,8 @@ self.onmessage = async (e) => {
   } catch (err) { /* pomijamy tę klatkę */ }
   m.bitmap.close();
   self.postMessage({ type: "result", data, size }, data ? [data.buffer] : []);
-};`;
+};
+})();`;
 let hairWorker = null, hairWorkerReady = false, hairBusy = false, hairPending = null;
 function startHairWorker() {
   return new Promise((resolve) => {
@@ -751,7 +757,7 @@ function cropForHair() {
   const io = Math.hypot(head.vx, head.vy);
   const s = Math.round(io * 3.4), x = Math.round(head.cx - s / 2), y = Math.round(head.cy - s * 0.45);
   hrc.fillStyle = "#000"; hrc.fillRect(0, 0, 256, 256);
-  hrc.drawImage(video, x, y, s, s, 0, 0, 256, 256);
+  hrc.drawImage(src, x, y, s, s, 0, 0, 256, 256);
   return { x, y, s, head: { ...head } };
 }
 function segmentHair(now) {
@@ -791,21 +797,23 @@ function segmentPerson(now) {
     personSeg.segmentForVideo(segC, now, (res) => {
       const m = res.confidenceMasks;
       if (!m || !m.length) return;
-      const arr = m[m.length - 1].getAsFloat32Array();   // ostatnia maska = osoba
-      const n = arr.length;
-      if (!personMask || personMask.length !== n) { personMask = new Float32Array(n); personReady = false; }
-      const img = psc.createImageData(m[0].width, m[0].height), d = img.data;
-      const keep = personReady ? 0.35 : 0;              // lekkie wygładzenie w czasie – mniej migotania krawędzi
-      for (let i = 0; i < n; i++) {
-        const v = smoothstep(0.25, 0.75, arr[i]);
-        const a = (personMask[i] = personMask[i] * keep + v * (1 - keep));
-        d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 255; d[i * 4 + 3] = a * 255;
-      }
-      if (personC.width !== m[0].width || personC.height !== m[0].height) { personC.width = m[0].width; personC.height = m[0].height; }
-      psc.putImageData(img, 0, 0);
-      personReady = true;
+      applyPersonMask(m[m.length - 1].getAsFloat32Array(), m[0].width, m[0].height);   // ostatnia maska = osoba
     });
   } catch (e) { console.warn(e); }
+}
+function applyPersonMask(arr, mw, mh) {
+  const n = arr.length;
+  if (!personMask || personMask.length !== n) { personMask = new Float32Array(n); personReady = false; }
+  const img = psc.createImageData(mw, mh), d = img.data;
+  const keep = personReady ? 0.35 : 0;              // lekkie wygładzenie w czasie – mniej migotania krawędzi
+  for (let i = 0; i < n; i++) {
+    const v = smoothstep(0.25, 0.75, arr[i]);
+    const a = (personMask[i] = personMask[i] * keep + v * (1 - keep));
+    d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 255; d[i * 4 + 3] = a * 255;
+  }
+  if (personC.width !== mw || personC.height !== mh) { personC.width = mw; personC.height = mh; }
+  psc.putImageData(img, 0, 0);
+  personReady = true;
 }
 
 // ---------- tła ----------
@@ -1031,7 +1039,7 @@ function drawBackgroundLayer(target) {
   const w = W(), h = H();
   if (bgMode === "blur") {
     blc.filter = "blur(3px)";
-    blc.drawImage(video, 0, 0, blurC.width, blurC.height);
+    blc.drawImage(src, 0, 0, blurC.width, blurC.height);
     blc.filter = "none";
     target.drawImage(blurC, 0, 0, w, h);
     return;
@@ -1063,7 +1071,7 @@ function drawEyes(w, h) {
 }
 
 function render(w, h) {
-  ctx.drawImage(video, 0, 0, w, h);
+  ctx.drawImage(src, 0, 0, w, h);
   if (comparing) return;
   if (ui.effect.checked && (eyeAlpha[0] || eyeAlpha[1]) && head.vx) timed("effect", () => drawEyes(w, h));
   if (bgMode !== "none" && personReady) {
@@ -1094,6 +1102,7 @@ function processFrame() {
   const w = out.width, h = out.height;
   if (!w || video.readyState < 2) return;
   frameNo++;
+  src = video;
   const t0 = performance.now();
   lastProcessed = t0;
   const eco = ui.eco.checked || autoEco, mult = eco ? 2 : 1;
@@ -1123,7 +1132,7 @@ function processFrame() {
   // Jedno z cięższych zadań na klatkę – to, które najdłużej czeka.
   const due = [];
   if (handLandmarker && ui.cover.checked && needFace) due.push(["hands", (frameNo - lastRun.hands) / (3 * mult)]);
-  if ((hairSeg || hairWorkerReady) && ui.hair.checked && needFace && head.vx) due.push(["hair", (frameNo - lastRun.hair) / ((hairWorkerReady ? 6 : 10) * mult)]);
+  if (hairSeg && !hairWorkerReady && ui.hair.checked && needFace && head.vx) due.push(["hair", (frameNo - lastRun.hair) / (10 * mult)]);
   const pick = due.filter((d) => d[1] >= 1).sort((a, b) => b[1] - a[1])[0];
   if (pick?.[0] === "hands") {
     lastRun.hands = frameNo;
@@ -1138,11 +1147,25 @@ function processFrame() {
     lastRun.hair = frameNo; timed("hair", () => segmentHair(now));
   }
 
+  if (pick?.[0] !== "hair") maybeHair(now, needFace, mult, true);
+  finishFrame(t0, now, w, h, newFace, 0);
+}
+
+// Włosy liczy osobny wątek – zlecenie kosztuje główny wątek ułamek milisekundy.
+function maybeHair(now, needFace, mult, workerOnly) {
+  if (!ui.hair.checked || !needFace || !head.vx) return;
+  if (workerOnly && !hairWorkerReady) return;
+  if (!hairWorkerReady && !hairSeg) return;
+  if (frameNo - lastRun.hair < (hairWorkerReady ? 6 : 10) * mult) return;
+  lastRun.hair = frameNo; timed("hair", () => segmentHair(now));
+}
+
+function finishFrame(t0, now, w, h, newFace, workerMs) {
   updateTracking(now, w, h, newFace);
   render(w, h);
 
   // Automatyczny tryb oszczędny.
-  const total = performance.now() - t0;
+  const total = performance.now() - t0 + workerMs;
   perf.total = perf.total ? perf.total * 0.9 + total * 0.1 : total;
   if (!ui.eco.checked) {
     if (perf.total > 30) { fastSince = 0; slowSince ||= now; if (now - slowSince > 2000) autoEco = true; }
@@ -1160,23 +1183,192 @@ function processFrame() {
   }
 }
 
-// Pętla napędzana nowymi klatkami z kamery (requestVideoFrameCallback): wykrywanie i rysowanie
-// zawsze dotyczą tej samej klatki. Zapasowo – zwykła pętla animacji.
+// ---------- wątek modeli ----------
+// Wszystkie modele (twarz, dłonie, sylwetka) liczą się w osobnym wątku. Główny wątek tylko rysuje,
+// więc strona i panel nie zacinają się, nawet gdy modele są wolne. Wątek oddaje tę samą klatkę,
+// którą dostał, razem z wynikami – efekt jest zawsze dokładnie na oczach.
+const VISION_WORKER_SRC = `
+var module = { exports: {} }, exports = module.exports;
+for (let i = 0; ; i++) {   // przy chwilowym błędzie sieci próbujemy jeszcze raz
+  try { importScripts("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.cjs"); break; }
+  catch (e) { if (i >= 2) throw e; }
+}
+(() => {   // własny zakres nazw – nie koliduje z nazwami w bibliotece
+const { FaceLandmarker, HandLandmarker, ImageSegmenter, FilesetResolver } = module.exports;
+let files = null, face = null, hands = null, person = null, lastTs = 0, segCan = null, segCtx = null;
+const ts = () => (lastTs = Math.max(performance.now(), lastTs + 0.01));
+async function make(Task, opts) {
+  try { return await Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate: "GPU" } }); }
+  catch (e) { return await Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate: "CPU" } }); }
+}
+const TASKS = { hands: () => HandLandmarker, person: () => ImageSegmenter };
+self.onmessage = async (e) => {
+  const m = e.data;
+  if (m.type === "init") {
+    try {
+      files = await FilesetResolver.forVisionTasks(m.wasm);
+      face = await make(FaceLandmarker, m.opts);
+      self.postMessage({ type: "ready" });
+    } catch (err) { self.postMessage({ type: "error", message: String(err) }); }
+    return;
+  }
+  if (m.type === "load") {
+    try {
+      const t = await make(TASKS[m.what](), m.opts);
+      if (m.what === "hands") hands = t; else person = t;
+      self.postMessage({ type: "loaded", what: m.what, ok: true });
+    } catch (err) { self.postMessage({ type: "loaded", what: m.what, ok: false, message: String(err) }); }
+    return;
+  }
+  if (m.type !== "frame") return;
+  const b = m.bitmap, res = { type: "result", id: m.id, bitmap: b, times: {} }, transfer = [b];
+  let t = performance.now();
+  try {
+    const r = face.detectForVideo(b, ts());
+    const lm = (r.faceLandmarks || [])[0];
+    if (lm && lm.length >= 478) {
+      const a = new Float32Array(lm.length * 3);
+      for (let i = 0; i < lm.length; i++) { a[i * 3] = lm[i].x; a[i * 3 + 1] = lm[i].y; a[i * 3 + 2] = lm[i].z; }
+      res.face = a; transfer.push(a.buffer);
+      const cats = r.faceBlendshapes && r.faceBlendshapes[0] && r.faceBlendshapes[0].categories;
+      if (cats) {
+        const get = (n) => { const c = cats.find((c) => c.categoryName === n); return c ? c.score : 0; };
+        res.blinks = [get("eyeBlinkLeft"), get("eyeBlinkRight")];
+      }
+    }
+  } catch (err) { res.error = String(err); }
+  res.times.face = performance.now() - t;
+  if (m.hands && hands) {
+    t = performance.now();
+    try {
+      const r = hands.detectForVideo(b, ts());
+      res.hands = (r.landmarks || []).map((hl) => hl.map((p) => [p.x, p.y]));
+    } catch (err) {}
+    res.times.hands = performance.now() - t;
+  }
+  if (m.person && person) {
+    t = performance.now();
+    try {
+      if (!segCan) { segCan = new OffscreenCanvas(m.segW, m.segH); segCtx = segCan.getContext("2d"); }
+      if (segCan.width !== m.segW || segCan.height !== m.segH) { segCan.width = m.segW; segCan.height = m.segH; }
+      segCtx.drawImage(b, 0, 0, m.segW, m.segH);
+      person.segmentForVideo(segCan, ts(), (r) => {
+        const k = r.confidenceMasks;
+        if (!k || !k.length) return;
+        const a = k[k.length - 1].getAsFloat32Array().slice();
+        res.person = a; res.pw = k[0].width; res.ph = k[0].height; transfer.push(a.buffer);
+      });
+    } catch (err) {}
+    res.times.person = performance.now() - t;
+  }
+  self.postMessage(res, transfer);
+};
+})();`;
+const FACE_OPTS = {
+  baseOptions: { modelAssetPath: FACE_MODEL }, runningMode: "VIDEO", numFaces: 1,
+  minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.3, minTrackingConfidence: 0.3,
+  outputFaceBlendshapes: true,
+};
+const HAND_OPTS = {
+  baseOptions: { modelAssetPath: HAND_MODEL }, runningMode: "VIDEO", numHands: 2,
+  minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+};
+const PERSON_OPTS = {
+  baseOptions: { modelAssetPath: PERSON_MODEL }, runningMode: "VIDEO",
+  outputConfidenceMasks: true, outputCategoryMask: false,
+};
+let vw = null, vwReady = false, vwBusy = false, vwSentAt = 0, vwId = 0, wantFrame = false;
+const vwModels = { hands: false, person: false }, vwLoad = {};
+function startVisionWorker() {
+  return new Promise((resolve) => {
+    try { vw = new Worker(URL.createObjectURL(new Blob([VISION_WORKER_SRC], { type: "text/javascript" }))); }
+    catch { resolve(false); return; }
+    const fail = () => { vw?.terminate(); vw = null; vwReady = false; resolve(false); };
+    vw.onerror = (e) => { console.warn("Wątek modeli:", e.message); fail(); };
+    vw.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "ready") { vwReady = true; resolve(true); }
+      else if (m.type === "error") { console.warn("Wątek modeli:", m.message); fail(); }
+      else if (m.type === "loaded") { vwModels[m.what] = m.ok; vwLoad[m.what]?.(); }
+      else if (m.type === "result") onVisionResult(m);
+    };
+    vw.postMessage({ type: "init", wasm: WASM_URL, opts: FACE_OPTS });
+  });
+}
+function loadInWorker(what, name, opts) {
+  loading.add(name); showLoading();
+  return new Promise((resolve) => {
+    vwLoad[what] = () => { loading.delete(name); showLoading(); resolve(vwModels[what]); };
+    vw.postMessage({ type: "load", what, opts });
+  });
+}
+function sendFrame() {
+  if (!vwReady || vwBusy || !out.width || video.readyState < 2) return;
+  vwBusy = true; wantFrame = false; vwSentAt = performance.now();
+  frameNo++;
+  const eco = ui.eco.checked || autoEco, mult = eco ? 2 : 1;
+  const needFace = ui.effect.checked && rawFace && performance.now() - lastSeen < 1000;
+  // Sylwetka – co klatkę (w trybie oszczędnym co drugą); dłonie – co 3. klatkę (co 6.).
+  const person = vwModels.person && bgMode !== "none" && frameNo - lastRun.person >= mult;
+  const handsNow = vwModels.hands && ui.cover.checked && needFace && frameNo - lastRun.hands >= 3 * mult;
+  if (person) lastRun.person = frameNo;
+  if (handsNow) lastRun.hands = frameNo;
+  const id = ++vwId;
+  createImageBitmap(video).then((bitmap) => {
+    vw.postMessage({ type: "frame", id, bitmap, hands: handsNow, person, segW: segC.width, segH: segC.height }, [bitmap]);
+  }).catch(() => { vwBusy = false; });
+}
+function onVisionResult(m) {
+  vwBusy = false;
+  const b = m.bitmap, w = out.width, h = out.height;
+  if (b.width !== w || b.height !== h) { b.close(); if (wantFrame) sendFrame(); return; }   // zmieniono kamerę
+  const t0 = performance.now();
+  lastProcessed = t0;
+  let workerMs = 0;
+  for (const [k, v] of Object.entries(m.times)) { perf[k] = perf[k] ? perf[k] * 0.9 + v * 0.1 : v; workerMs += v; }
+  let newFace = false;
+  if (m.face) {
+    const a = m.face, lm = new Array(a.length / 3);
+    for (let i = 0; i < lm.length; i++) lm[i] = { x: a[i * 3], y: a[i * 3 + 1], z: a[i * 3 + 2] };
+    rawFace = lm; lastSeen = t0; newFace = true;
+    if (m.blinks) blinks = m.blinks;
+  }
+  if (m.hands) { hands = m.hands.map((hl) => hl.map((p) => [p[0] * w, p[1] * h])); handsSeen = t0; }
+  if (m.person) timed("personMask", () => applyPersonMask(m.person, m.pw, m.ph));
+  src = b;
+  try {
+    const mult = ui.eco.checked || autoEco ? 2 : 1;
+    maybeHair(t0, ui.effect.checked && rawFace && t0 - lastSeen < 1000, mult, false);
+    finishFrame(t0, t0, w, h, newFace, workerMs);
+  } finally { src = video; b.close(); }
+  if (wantFrame) sendFrame();   // kamera dała już nową klatkę – od razu następna
+}
+
+// Pętla napędzana nowymi klatkami z kamery (requestVideoFrameCallback). Zapasowo – zwykła pętla animacji.
+function tick() {
+  if (vwReady) { wantFrame = true; sendFrame(); }
+  else processFrame();
+}
 function onVideoFrame() {
   if (useRaf) return;
-  processFrame();
+  tick();
   video.requestVideoFrameCallback(onVideoFrame);
 }
 function onRaf() {
-  if (video.currentTime !== lastVideoTime) { lastVideoTime = video.currentTime; processFrame(); }
+  if (video.currentTime !== lastVideoTime) { lastVideoTime = video.currentTime; tick(); }
   requestAnimationFrame(onRaf);
 }
 function startLoop() {
   if ("requestVideoFrameCallback" in HTMLVideoElement.prototype) {
     video.requestVideoFrameCallback(onVideoFrame);
     setInterval(() => {
-      if (!useRaf && !document.hidden && video.readyState >= 2 && performance.now() - lastProcessed > 1500) {
-        useRaf = true; requestAnimationFrame(onRaf);
+      if (!document.hidden && video.readyState >= 2 && performance.now() - lastProcessed > 1500) {
+        if (vwReady && vwBusy && performance.now() - vwSentAt > 5000) {
+          // Wątek modeli przestał odpowiadać – przechodzimy na modele w głównym wątku.
+          console.warn("Wątek modeli nie odpowiada – przełączam na główny wątek.");
+          vw.terminate(); vw = null; vwReady = false; vwBusy = false;
+          loadMainModels();
+        } else if (!useRaf && !vwReady) { useRaf = true; requestAnimationFrame(onRaf); }
       }
     }, 1000);
   } else { useRaf = true; requestAnimationFrame(onRaf); }
@@ -1235,15 +1427,13 @@ async function createTask(Task, name, opts) {
 }
 let handP = null, personP = null, hairP = null;
 function ensureOptionalModels() {
-  if (!files) return;
-  if (ui.cover.checked && !handP) handP = createTask(HandLandmarker, "dłonie", {
-    baseOptions: { modelAssetPath: HAND_MODEL }, runningMode: "VIDEO", numHands: 2,
-    minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
-  }).then((t) => (handLandmarker = t));
-  if (bgMode !== "none" && !personP) personP = createTask(ImageSegmenter, "tło", {
-    baseOptions: { modelAssetPath: PERSON_MODEL }, runningMode: "VIDEO",
-    outputConfidenceMasks: true, outputCategoryMask: false,
-  }).then((t) => (personSeg = t));
+  if (vwReady) {
+    if (ui.cover.checked && !handP) handP = loadInWorker("hands", "dłonie", HAND_OPTS);
+    if (bgMode !== "none" && !personP) personP = loadInWorker("person", "tło", PERSON_OPTS);
+  } else if (files) {
+    if (ui.cover.checked && !handP) handP = createTask(HandLandmarker, "dłonie", HAND_OPTS).then((t) => (handLandmarker = t));
+    if (bgMode !== "none" && !personP) personP = createTask(ImageSegmenter, "tło", PERSON_OPTS).then((t) => (personSeg = t));
+  } else return;
   if (ui.hair.checked && !hairP) {
     loading.add("włosy"); showLoading();
     hairP = startHairWorker().then((ok) => {
@@ -1257,19 +1447,25 @@ function ensureOptionalModels() {
   }
 }
 
+// Zapasowo: modele w głównym wątku (gdy przeglądarka nie obsługuje wątku modeli).
+async function loadMainModels() {
+  files ||= await FilesetResolver.forVisionTasks(WASM_URL);
+  landmarker ||= await createTask(FaceLandmarker, "twarz", FACE_OPTS);
+  handP = personP = null; handLandmarker = personSeg = null;
+  ensureOptionalModels();
+  return !!landmarker;
+}
+
 async function init() {
   loadSettings();
   bindUI();
   if (!navigator.mediaDevices?.getUserMedia) { setStatus("Ta przeglądarka nie obsługuje kamery. Użyj Chrome lub Edge.", false); return; }
   try {
     setStatus("Ładowanie modelu twarzy…");
-    files = await FilesetResolver.forVisionTasks(WASM_URL);
-    landmarker = await createTask(FaceLandmarker, "twarz", {
-      baseOptions: { modelAssetPath: FACE_MODEL }, runningMode: "VIDEO", numFaces: 1,
-      minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.3, minTrackingConfidence: 0.3,
-      outputFaceBlendshapes: true,
-    });
-    if (!landmarker) throw new Error("brak modelu twarzy");
+    loading.add("twarz"); showLoading();
+    const ok = await startVisionWorker();
+    loading.delete("twarz"); showLoading();
+    if (!ok && !(await loadMainModels())) throw new Error("brak modelu twarzy");
   } catch (e) {
     console.error(e);
     setStatus("Nie udało się pobrać modelu. Sprawdź internet i odśwież stronę.", false);
