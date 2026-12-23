@@ -92,7 +92,7 @@
 <body>
 <div id="app">
   <div class="stage">
-    <video id="video" playsinline muted style="display:none"></video>
+    <video id="video" playsinline muted style="position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none"></video>
     <canvas id="out"></canvas>
     <div class="chips">
       <div class="chip" id="faceChip"><span class="dot"></span><span id="faceText">Szukam twarzy…</span></div>
@@ -237,8 +237,9 @@ const canvas = (w = 1, h = 1, read = false) => {
   const c = document.createElement("canvas"); c.width = w; c.height = h;
   return [c, c.getContext("2d", read ? { willReadFrequently: true } : undefined)];
 };
-// Jedna klatka służy i do wykrywania, i do rysowania – dzięki temu efekt jest zawsze dokładnie na oczach.
-const [frameC, frc] = canvas(1, 1, true);
+// Z kamery kopiujemy do pamięci tylko mały wycinek wokół oczu (cała klatka zostaje na karcie graficznej).
+const [roiC, roic] = canvas(1, 1, true);
+const [eyeC, eyc] = canvas();
 const [maskC, mkc] = canvas(1, 1, true);
 const [fx, fxc] = canvas();
 const [segC, sgc] = canvas(256, 144);
@@ -342,20 +343,50 @@ function updateHeadAndEyes(t, w, h) {
 
 // ---------- zasłonięte oczy ----------
 // Prawdziwe oko ma ciemną źrenicę/rzęsy; dłoń, kartka czy rękaw na oku są jednolite, o jasności skóry.
+let roi = null;              // { x, y, w, h, data } – piksele okolic oczu z bieżącej klatki
+function grabRoi(w, h) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, eyeW = 0;
+  for (const e of EYES) {
+    const a = smoothed[e.contour[0]], b = smoothed[e.contour[8]];
+    eyeW = Math.max(eyeW, Math.hypot((a.x - b.x) * w, (a.y - b.y) * h));
+    for (const i of e.contour) { const p = smoothed[i]; minX = Math.min(minX, p.x * w); maxX = Math.max(maxX, p.x * w); minY = Math.min(minY, p.y * h); maxY = Math.max(maxY, p.y * h); }
+  }
+  const x0 = Math.max(0, Math.floor(minX - eyeW * 0.6)), y0 = Math.max(0, Math.floor(minY - eyeW * 0.5));
+  const x1 = Math.min(w, Math.ceil(maxX + eyeW * 0.6)), y1 = Math.min(h, Math.ceil(maxY + eyeW * 1.5));
+  const rw = x1 - x0, rh = y1 - y0;
+  if (rw < 4 || rh < 4) return null;
+  if (roiC.width < rw || roiC.height < rh) { roiC.width = Math.max(roiC.width, rw); roiC.height = Math.max(roiC.height, rh); }
+  roic.drawImage(video, x0, y0, rw, rh, 0, 0, rw, rh);
+  return { x: x0, y: y0, w: rw, h: rh, data: roic.getImageData(0, 0, rw, rh).data };
+}
 function sampleLuma(x, y, r) {
+  const res = [];
+  if (!roi) return res;
   r = Math.max(2, Math.round(r));
-  const d = frc.getImageData(Math.round(x - r), Math.round(y - r), 2 * r, 2 * r).data, res = [];
-  const step = Math.max(1, Math.floor(r / 6)) * 4;
-  for (let i = 0; i < d.length; i += step) if (d[i + 3]) res.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+  const x0 = Math.max(roi.x, Math.round(x - r)), x1 = Math.min(roi.x + roi.w, Math.round(x + r));
+  const y0 = Math.max(roi.y, Math.round(y - r)), y1 = Math.min(roi.y + roi.h, Math.round(y + r));
+  const step = Math.max(1, Math.floor(r / 6)), d = roi.data;
+  for (let yy = y0; yy < y1; yy += step) for (let xx = x0; xx < x1; xx += step) {
+    const i = ((yy - roi.y) * roi.w + (xx - roi.x)) * 4;
+    res.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+  }
   return res.sort((a, b) => a - b);
 }
 const pct = (arr, p) => arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : 0;
 
-function hairAt(x, y) {
-  if (!hair || !ui.hair.checked || performance.now() - hair.t > 400) return 0;
-  const hx = (((x - hair.x) * hair.size) / hair.s) | 0, hy = (((y - hair.y) * hair.size) / hair.s) | 0;
-  return hx >= 0 && hy >= 0 && hx < hair.size && hy < hair.size ? hair.data[hy * hair.size + hx] : 0;
+// Maska włosów jest zapisana względem głowy, więc pasuje nawet wtedy, gdy ma kilka klatek.
+function hairMapper() {
+  if (!hair || !ui.hair.checked || performance.now() - hair.t > 1500 || !head.vx) return null;
+  const h0 = hair.head, d1 = head.vx * head.vx + head.vy * head.vy;
+  const zr = (h0.vx * head.vx + h0.vy * head.vy) / d1, zi = (h0.vy * head.vx - h0.vx * head.vy) / d1;
+  const k = hair.size / hair.s;
+  return (x, y) => {
+    const dx = x - head.cx, dy = y - head.cy;
+    const hx = ((h0.cx + zr * dx - zi * dy - hair.x) * k) | 0, hy = ((h0.cy + zi * dx + zr * dy - hair.y) * k) | 0;
+    return hx >= 0 && hy >= 0 && hx < hair.size && hy < hair.size ? hair.data[hy * hair.size + hx] : 0;
+  };
 }
+function hairAt(x, y) { const f = hairMapper(); return f ? f(x, y) : 0; }
 function eyeDarkness(e, w, h) {
   const s = Math.hypot(head.vx, head.vy);
   const nx = -head.vy / s, ny = head.vx / s;                 // kierunek „w dół twarzy”
@@ -408,6 +439,7 @@ function updateTracking(now, w, h, newFace) {
   const visible = rawFace && now - lastSeen < 350;   // krótkie zgubienie twarzy nie wyłącza efektu
   if (visible && newFace) updateHeadAndEyes(t, w, h);
   if (now - handsSeen > 500) hands = [];
+  roi = visible && head.vx && smoothed[33] ? grabRoi(w, h) : null;
 
   // Otwarcie oka z geometrii powiek.
   const geoOpen = [0, 0];
@@ -449,10 +481,10 @@ function updateTracking(now, w, h, newFace) {
   if (!visible && eyeAlpha[0] === 0 && eyeAlpha[1] === 0) resetSmoothing();
   window.__oczy = { faceAge: Math.round(now - lastSeen), eyeAlpha: [...eyeAlpha], covered: [...covered],
     darkRatio: [...darkRatio], hands: hands.length, hair: !!hair, person: personReady, blinkCorr,
-    models: { hand: !!handLandmarker, person: !!personSeg, hair: !!hairSeg } };
+    models: { hand: !!handLandmarker, person: !!personSeg, hair: !!hairSeg, hairWorker: hairWorkerReady }, perf: Object.fromEntries(Object.entries(perf).map(([k, v]) => [k, +v.toFixed(1)])), autoEco };
 }
 
-window.__oczyDebug = () => ({ hair, frame: frameC });   // pomoc przy diagnozowaniu
+window.__oczyDebug = () => ({ hair, head, perf });   // pomoc przy diagnozowaniu
 
 // ---------- kolory ----------
 function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
@@ -516,7 +548,7 @@ function eyeGeometry(e, w, h) {
 
 // Przelicza kolor każdego piksela oka: granatowe białko, świecąca tęczówka z włóknami,
 // ciemna źrenica, zachowane odblaski; pomija włosy, dłonie, kącik oka i powieki.
-function processEye(e, n, w, h, base, strength, irisAmt) {
+function processEye(e, n, w, h, base, strength, irisAmt, ov) {
   const amount = eyeAlpha[n] * strength;
   if (amount <= 0.002) return;
   const { pts, eyeW, icx, icy, ir } = eyeGeometry(e, w, h);
@@ -540,17 +572,18 @@ function processEye(e, n, w, h, base, strength, irisAmt) {
   if (ui.cover.checked && hands.length) drawHandMask(mkc);
   mkc.restore();
   const mask = mkc.getImageData(0, 0, rw, rh).data;
-  const img = frc.getImageData(rx, ry, rw, rh), d = img.data;
+  const d = roi.data, RW = roi.w;
+  const at = (x, y) => (x + rx - roi.x >= 0 && y + ry - roi.y >= 0 && x + rx < roi.x + roi.w && y + ry < roi.y + roi.h)
+    ? ((y + ry - roi.y) * RW + (x + rx - roi.x)) * 4 : -1;
 
   // Mapa włosów (z modelu segmentacji) w okolicy oka.
-  const useHair = ui.hair.checked && hair && performance.now() - hair.t < 400;
-  const hs = useHair ? hair.size / hair.s : 0;
+  const hairF = hairMapper();
 
   // Kolor „białka” tego oka – piksele dużo bardziej czerwone (skóra powiek, różowy kącik) nie dostają efektu.
   const rb = [];
   for (let y = 0; y < rh; y += 2) for (let x = 0; x < rw; x += 2) {
-    const i = (y * rw + x) * 4;
-    if (mask[i + 3] < 128) continue;
+    const mi = (y * rw + x) * 4, i = at(x, y);
+    if (i < 0 || mask[mi + 3] < 128) continue;
     const dn = Math.hypot(rx + x - icx, ry + y - icy) / ir;
     if (dn > 1.2 && dn < 3) rb.push(d[i] - d[i + 2]);
   }
@@ -567,21 +600,20 @@ function processEye(e, n, w, h, base, strength, irisAmt) {
 
   for (let y = 0; y < rh; y++) {
     for (let x = 0; x < rw; x++) {
-      const i = (y * rw + x) * 4;
-      let m = (mask[i + 3] / 255) * amount;
+      const mi = (y * rw + x) * 4;
+      let m = (mask[mi + 3] / 255) * amount;
       if (m < 0.004) continue;
+      const i = at(x, y);
+      if (i < 0) continue;
       const R = d[i], G = d[i + 1], B = d[i + 2];
       const L = (0.299 * R + 0.587 * G + 0.114 * B) / 255;
       const px = rx + x + 0.5 - icx, py = ry + y + 0.5 - icy;
       const dn = Math.hypot(px, py) / ir;   // 1 = brzeg tęczówki
 
-      if (useHair) {
-        const hx = ((rx + x - hair.x) * hs) | 0, hy = ((ry + y - hair.y) * hs) | 0;
-        if (hx >= 0 && hy >= 0 && hx < hair.size && hy < hair.size) m *= 1 - smoothstep(0.3, 0.65, hair.data[hy * hair.size + hx]);
-      }
+      if (hairF) m *= 1 - smoothstep(0.3, 0.65, hairF(rx + x, ry + y));
       // Skóra powiek (brzeg maski) i różowy kącik przy nosie zostają naturalne; środek białka zawsze dostaje efekt.
       if (dn > 1.15) {
-        const edge = 1 - smoothstep(150, 250, mask[i + 3]);
+        const edge = 1 - smoothstep(150, 250, mask[mi + 3]);
         const corner = 1 - smoothstep(0.12, 0.28, Math.hypot(rx + x - cornerX, ry + y - cornerY) / eyeW);
         m *= 1 - 0.95 * Math.max(edge, corner) * smoothstep(rbBase + 18, rbBase + 45, R - B) * smoothstep(0.22, 0.4, L) * smoothstep(1.15, 1.5, dn);
       }
@@ -613,12 +645,10 @@ function processEye(e, n, w, h, base, strength, irisAmt) {
       const spec = smoothstep(0.58, 0.88, L) * smoothstep(0.98, 0.85, dn) * 0.9;
       if (spec > 0) { oR += (R * 0.75 + 30 - oR) * spec; oG += (G * 0.85 + 30 - oG) * spec; oB += (Math.max(B, 220) - oB) * spec; }
 
-      d[i] = R + (oR - R) * m;
-      d[i + 1] = G + (oG - G) * m;
-      d[i + 2] = B + (oB - B) * m;
+      // Nakładka: kolor efektu + przezroczystość m (rysowana na obraz kamery).
+      ov[i] = oR; ov[i + 1] = oG; ov[i + 2] = oB; ov[i + 3] = Math.min(255, m * 255);
     }
   }
-  ctx.putImageData(img, rx, ry);
 }
 
 // Delikatna poświata dookoła oczu (bez rozjaśniania samego oka).
@@ -633,9 +663,13 @@ function drawGlow(w, h, base, glowAmt) {
   const rx = Math.max(0, Math.floor(minX - pad)), ry = Math.max(0, Math.floor(minY - pad));
   const rw = Math.min(w, Math.ceil(maxX + pad)) - rx, rh = Math.min(h, Math.ceil(maxY + pad)) - ry;
   if (rw <= 0 || rh <= 0) return;
+  // Poświata jest miękka, więc liczymy ją w 1/4 rozdzielczości – wygląda tak samo, a jest wielokrotnie szybsza.
+  const sc = 0.25, gw = Math.ceil(rw * sc), gh = Math.ceil(rh * sc);
+  if (fx.width < gw || fx.height < gh) { fx.width = Math.max(fx.width, gw); fx.height = Math.max(fx.height, gh); }
   fxc.save();
-  fxc.clearRect(rx, ry, rw, rh);
-  fxc.filter = `blur(${eyeW * 0.22}px)`;
+  fxc.clearRect(0, 0, fx.width, fx.height);
+  fxc.setTransform(sc, 0, 0, sc, -rx * sc, -ry * sc);
+  fxc.filter = `blur(${eyeW * 0.22 * sc}px)`;
   fxc.fillStyle = rgb(base);
   geo.forEach((g, n) => {
     if (!eyeAlpha[n]) return;
@@ -644,24 +678,99 @@ function drawGlow(w, h, base, glowAmt) {
   });
   fxc.globalAlpha = 1;
   fxc.globalCompositeOperation = "destination-out";
-  fxc.filter = `blur(${Math.max(1, eyeW * 0.04)}px)`;
+  fxc.filter = `blur(${Math.max(0.5, eyeW * 0.04 * sc)}px)`;
   geo.forEach((g) => { smoothEyePath(fxc, g.pts); fxc.fill(); });
   if (ui.cover.checked && hands.length) drawHandMask(fxc);
   fxc.restore();
   ctx.save();
+  ctx.imageSmoothingEnabled = true;
   ctx.globalCompositeOperation = "screen";
   ctx.globalAlpha = Math.min(1, glowAmt);
-  ctx.drawImage(fx, rx, ry, rw, rh, rx, ry, rw, rh);
+  ctx.drawImage(fx, 0, 0, gw, gh, rx, ry, rw, rh);
   ctx.restore();
 }
 
 // ---------- segmentacja: włosy przy oczach i sylwetka do tła ----------
-function segmentHair(now) {
-  if (!hairSeg || !smoothed[33] || !head.vx) return;
+// Model włosów jest ciężki, więc działa w osobnym wątku (Web Worker) i nie blokuje obrazu.
+// Wynik może być o kilka klatek starszy – maska jest zapisana względem głowy, więc nadal pasuje.
+// Zwykły (nie modułowy) wątek – działa także, gdy strona jest otwarta prosto z pliku na dysku.
+const HAIR_WORKER_SRC = `
+var module = { exports: {} }, exports = module.exports;
+importScripts("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.cjs");
+const { ImageSegmenter, FilesetResolver } = module.exports;
+let seg = null;
+self.onmessage = async (e) => {
+  const m = e.data;
+  if (m.type === "init") {
+    try {
+      const files = await FilesetResolver.forVisionTasks(m.wasm);
+      const make = (delegate) => ImageSegmenter.createFromOptions(files, {
+        baseOptions: { modelAssetPath: m.model, delegate }, runningMode: "IMAGE",
+        outputConfidenceMasks: true, outputCategoryMask: false });
+      try { seg = await make("GPU"); } catch { seg = await make("CPU"); }
+      self.postMessage({ type: "ready" });
+    } catch (err) { self.postMessage({ type: "error", message: String(err) }); }
+    return;
+  }
+  if (m.type !== "frame") return;
+  let data = null, size = 0;
+  try {
+    seg.segment(m.bitmap, (res) => {
+      const k = res.confidenceMasks;
+      if (!k || k.length < 2) return;
+      const hairM = k[1].getAsFloat32Array(), acc = k.length > 5 ? k[5].getAsFloat32Array() : null;
+      data = new Float32Array(hairM.length); size = k[1].width;
+      for (let i = 0; i < hairM.length; i++) data[i] = acc ? Math.max(hairM[i], acc[i] * 0.8) : hairM[i];
+    });
+  } catch (err) { /* pomijamy tę klatkę */ }
+  m.bitmap.close();
+  self.postMessage({ type: "result", data, size }, data ? [data.buffer] : []);
+};`;
+let hairWorker = null, hairWorkerReady = false, hairBusy = false, hairPending = null;
+function startHairWorker() {
+  return new Promise((resolve) => {
+    try {
+      const url = URL.createObjectURL(new Blob([HAIR_WORKER_SRC], { type: "text/javascript" }));
+      hairWorker = new Worker(url);
+    } catch { resolve(false); return; }
+    const fail = () => { hairWorker?.terminate(); hairWorker = null; resolve(false); };
+    hairWorker.onerror = fail;
+    hairWorker.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "ready") { hairWorkerReady = true; resolve(true); }
+      else if (m.type === "error") { console.warn("Wątek włosów:", m.message); fail(); }
+      else if (m.type === "result") {
+        if (m.data && hairPending) hair = { ...hairPending, data: m.data, size: m.size };
+        hairBusy = false;
+      }
+    };
+    hairWorker.postMessage({ type: "init", wasm: WASM_URL, model: HAIR_MODEL });
+  });
+}
+function cropForHair() {
   const io = Math.hypot(head.vx, head.vy);
   const s = Math.round(io * 3.4), x = Math.round(head.cx - s / 2), y = Math.round(head.cy - s * 0.45);
   hrc.fillStyle = "#000"; hrc.fillRect(0, 0, 256, 256);
-  hrc.drawImage(frameC, x, y, s, s, 0, 0, 256, 256);
+  hrc.drawImage(video, x, y, s, s, 0, 0, 256, 256);
+  return { x, y, s, head: { ...head } };
+}
+function segmentHair(now) {
+  if (!smoothed[33] || !head.vx) return;
+  if (hairWorkerReady) {
+    if (hairBusy) return;
+    hairBusy = true;
+    const crop = cropForHair();
+    createImageBitmap(hairC).then((bitmap) => {
+      hairPending = { ...crop, t: now };
+      hairWorker.postMessage({ type: "frame", bitmap }, [bitmap]);
+    }).catch(() => { hairBusy = false; });
+    return;
+  }
+  segmentHairMain(now);
+}
+function segmentHairMain(now) {
+  if (!hairSeg || !smoothed[33] || !head.vx) return;
+  const { x, y, s, head: snap } = cropForHair();
   try {
     hairSeg.segment(hairC, (res) => {
       const m = res.confidenceMasks;
@@ -670,14 +779,14 @@ function segmentHair(now) {
       const acc = m.length > 5 ? m[5].getAsFloat32Array() : null;   // 5 = dodatki (np. oprawki okularów)
       const data = new Float32Array(arr.length);
       for (let i = 0; i < arr.length; i++) data[i] = acc ? Math.max(arr[i], acc[i] * 0.8) : arr[i];
-      hair = { data, x, y, s, size: m[1].width, t: now };
+      hair = { data, x, y, s, size: m[1].width, t: now, head: snap };
     });
   } catch (e) { console.warn(e); }
 }
 
 function segmentPerson(now) {
   if (!personSeg) return;
-  sgc.drawImage(frameC, 0, 0, segC.width, segC.height);
+  sgc.drawImage(video, 0, 0, segC.width, segC.height);
   try {
     personSeg.segmentForVideo(segC, now, (res) => {
       const m = res.confidenceMasks;
@@ -922,7 +1031,7 @@ function drawBackgroundLayer(target) {
   const w = W(), h = H();
   if (bgMode === "blur") {
     blc.filter = "blur(3px)";
-    blc.drawImage(frameC, 0, 0, blurC.width, blurC.height);
+    blc.drawImage(video, 0, 0, blurC.width, blurC.height);
     blc.filter = "none";
     target.drawImage(blurC, 0, 0, w, h);
     return;
@@ -942,14 +1051,21 @@ function drawBackgroundLayer(target) {
 }
 
 // ---------- render ----------
+function drawEyes(w, h) {
+  if (!roi) return;
+  const base = hexToRgb(ui.color.value);
+  const ovImg = new ImageData(roi.w, roi.h);
+  timed("eyes", () => EYES.forEach((e, n) => processEye(e, n, w, h, base, val("strength"), val("iris"), ovImg.data)));
+  if (eyeC.width < roi.w || eyeC.height < roi.h) { eyeC.width = Math.max(eyeC.width, roi.w); eyeC.height = Math.max(eyeC.height, roi.h); }
+  eyc.putImageData(ovImg, 0, 0);
+  ctx.drawImage(eyeC, 0, 0, roi.w, roi.h, roi.x, roi.y, roi.w, roi.h);
+  timed("glow", () => drawGlow(w, h, base, val("glow") * Math.max(eyeAlpha[0], eyeAlpha[1])));
+}
+
 function render(w, h) {
-  ctx.drawImage(frameC, 0, 0);
+  ctx.drawImage(video, 0, 0, w, h);
   if (comparing) return;
-  if (ui.effect.checked && (eyeAlpha[0] || eyeAlpha[1]) && head.vx) {
-    const base = hexToRgb(ui.color.value);
-    EYES.forEach((e, n) => processEye(e, n, w, h, base, val("strength"), val("iris")));
-    drawGlow(w, h, base, val("glow") * Math.max(eyeAlpha[0], eyeAlpha[1]));
-  }
+  if (ui.effect.checked && (eyeAlpha[0] || eyeAlpha[1]) && head.vx) timed("effect", () => drawEyes(w, h));
   if (bgMode !== "none" && personReady) {
     ctx.save();
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
@@ -962,53 +1078,108 @@ function render(w, h) {
 }
 
 // ---------- pętla ----------
+// Każda klatka: model twarzy + najwyżej jedno cięższe zadanie (dłonie albo włosy) – na zmianę,
+// zamiast wszystkiego naraz. Gdy komputer nie nadąża, strona sama przechodzi w tryb oszczędny.
+const perf = {};
+function timed(name, fn) {
+  const a = performance.now();
+  try { return fn(); } finally { const v = performance.now() - a; perf[name] = perf[name] ? perf[name] * 0.9 + v * 0.1 : v; }
+}
+const lastRun = { hands: -1e9, hair: -1e9, person: -1e9 };
+let autoEco = false, slowSince = 0, fastSince = 0, lastTs = 0, lastProcessed = 0, useRaf = false;
+const nextTs = () => (lastTs = Math.max(performance.now(), lastTs + 0.01));
 let fpsCount = 0, fpsT = performance.now();
-function frame() {
-  if (video.readyState >= 2 && out.width && video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
-    frameNo++;
-    const w = out.width, h = out.height, eco = ui.eco.checked;
-    frc.drawImage(video, 0, 0, w, h);
-    const now = performance.now();
-    let newFace = false;
-    if (landmarker) {
-      try {
-        const res = landmarker.detectForVideo(frameC, now);
-        const lm = (res.faceLandmarks || [])[0];
-        if (lm && lm.length >= 478) {
-          rawFace = lm; lastSeen = now; newFace = true;
-          const cats = res.faceBlendshapes?.[0]?.categories;
-          if (cats) {
-            const get = (name) => cats.find((c) => c.categoryName === name)?.score ?? 0;
-            blinks = [get("eyeBlinkLeft"), get("eyeBlinkRight")];
-          }
+
+function processFrame() {
+  const w = out.width, h = out.height;
+  if (!w || video.readyState < 2) return;
+  frameNo++;
+  const t0 = performance.now();
+  lastProcessed = t0;
+  const eco = ui.eco.checked || autoEco, mult = eco ? 2 : 1;
+
+  let newFace = false;
+  if (landmarker) timed("face", () => {
+    try {
+      const res = landmarker.detectForVideo(video, nextTs());
+      const lm = (res.faceLandmarks || [])[0];
+      if (lm && lm.length >= 478) {
+        rawFace = lm; lastSeen = performance.now(); newFace = true;
+        const cats = res.faceBlendshapes?.[0]?.categories;
+        if (cats) {
+          const get = (name) => cats.find((c) => c.categoryName === name)?.score ?? 0;
+          blinks = [get("eyeBlinkLeft"), get("eyeBlinkRight")];
         }
-      } catch (e) { console.warn(e); }
-    }
-    const needFace = ui.effect.checked && rawFace && now - lastSeen < 1000;
-    // Cięższe modele nie w każdej klatce – oszczędza to moc komputera.
-    if (handLandmarker && ui.cover.checked && needFace && frameNo % (eco ? 3 : 2) === 0) {
+      }
+    } catch (e) { console.warn(e); }
+  });
+  const now = performance.now();
+  const needFace = ui.effect.checked && rawFace && now - lastSeen < 1000;
+
+  // Sylwetka do tła – lekki model, co klatkę (w trybie oszczędnym co drugą).
+  if (personSeg && bgMode !== "none" && frameNo - lastRun.person >= mult) {
+    lastRun.person = frameNo; timed("person", () => segmentPerson(nextTs()));
+  }
+  // Jedno z cięższych zadań na klatkę – to, które najdłużej czeka.
+  const due = [];
+  if (handLandmarker && ui.cover.checked && needFace) due.push(["hands", (frameNo - lastRun.hands) / (3 * mult)]);
+  if ((hairSeg || hairWorkerReady) && ui.hair.checked && needFace && head.vx) due.push(["hair", (frameNo - lastRun.hair) / ((hairWorkerReady ? 6 : 10) * mult)]);
+  const pick = due.filter((d) => d[1] >= 1).sort((a, b) => b[1] - a[1])[0];
+  if (pick?.[0] === "hands") {
+    lastRun.hands = frameNo;
+    timed("hands", () => {
       try {
-        const r = handLandmarker.detectForVideo(frameC, now);
+        const r = handLandmarker.detectForVideo(video, nextTs());
         hands = (r.landmarks || []).map((hl) => hl.map((p) => [p.x * w, p.y * h]));
         handsSeen = now;
       } catch (e) { console.warn(e); }
-    }
-    updateTracking(now, w, h, newFace);
-    if (hairSeg && ui.hair.checked && needFace && frameNo % (eco ? 4 : 2) === 1) segmentHair(now);
-    if (personSeg && bgMode !== "none" && frameNo % (eco ? 2 : 1) === 0) segmentPerson(now);
-    render(w, h);
-
-    fpsCount++;
-    if (now - fpsT > 1000) {
-      $("fpsChip").textContent = `${Math.round((fpsCount * 1000) / (now - fpsT))} kl./s`;
-      fpsCount = 0; fpsT = now;
-      const ok = rawFace && now - lastSeen < 500;
-      $("faceChip").classList.toggle("ok", !!ok);
-      $("faceText").textContent = ok ? "Twarz wykryta" : "Szukam twarzy…";
-    }
+    });
+  } else if (pick?.[0] === "hair") {
+    lastRun.hair = frameNo; timed("hair", () => segmentHair(now));
   }
-  requestAnimationFrame(frame);
+
+  updateTracking(now, w, h, newFace);
+  render(w, h);
+
+  // Automatyczny tryb oszczędny.
+  const total = performance.now() - t0;
+  perf.total = perf.total ? perf.total * 0.9 + total * 0.1 : total;
+  if (!ui.eco.checked) {
+    if (perf.total > 30) { fastSince = 0; slowSince ||= now; if (now - slowSince > 2000) autoEco = true; }
+    else if (perf.total < 14) { slowSince = 0; fastSince ||= now; if (autoEco && now - fastSince > 6000) autoEco = false; }
+    else slowSince = fastSince = 0;
+  }
+  fpsCount++;
+  if (now - fpsT > 1000) {
+    $("fpsChip").textContent = `${Math.round((fpsCount * 1000) / (now - fpsT))} kl./s` + (autoEco && !ui.eco.checked ? " · oszczędny (auto)" : "");
+    $("fpsChip").title = Object.entries(perf).map(([k, v]) => `${k}: ${v.toFixed(1)} ms`).join("\n");
+    fpsCount = 0; fpsT = now;
+    const ok = rawFace && now - lastSeen < 500;
+    $("faceChip").classList.toggle("ok", !!ok);
+    $("faceText").textContent = ok ? "Twarz wykryta" : "Szukam twarzy…";
+  }
+}
+
+// Pętla napędzana nowymi klatkami z kamery (requestVideoFrameCallback): wykrywanie i rysowanie
+// zawsze dotyczą tej samej klatki. Zapasowo – zwykła pętla animacji.
+function onVideoFrame() {
+  if (useRaf) return;
+  processFrame();
+  video.requestVideoFrameCallback(onVideoFrame);
+}
+function onRaf() {
+  if (video.currentTime !== lastVideoTime) { lastVideoTime = video.currentTime; processFrame(); }
+  requestAnimationFrame(onRaf);
+}
+function startLoop() {
+  if ("requestVideoFrameCallback" in HTMLVideoElement.prototype) {
+    video.requestVideoFrameCallback(onVideoFrame);
+    setInterval(() => {
+      if (!useRaf && !document.hidden && video.readyState >= 2 && performance.now() - lastProcessed > 1500) {
+        useRaf = true; requestAnimationFrame(onRaf);
+      }
+    }, 1000);
+  } else { useRaf = true; requestAnimationFrame(onRaf); }
 }
 
 // ---------- kamera ----------
@@ -1037,11 +1208,11 @@ async function startCamera(deviceId) {
   video.srcObject = stream;
   await video.play();
   const w = video.videoWidth, h = video.videoHeight;
-  out.width = fx.width = frameC.width = w;
-  out.height = fx.height = frameC.height = h;
+  out.width = w;
+  out.height = h;
   segC.height = Math.max(64, Math.round((256 * h) / w));
   blurC.height = Math.max(24, Math.round((160 * h) / w));
-  lastVideoTime = -1; rawFace = null; hair = null; personReady = false; personMask = null; bgBuilt = "";
+  lastVideoTime = -1; rawFace = null; hair = null; roi = null; personReady = false; personMask = null; bgBuilt = "";
   resetSmoothing();
   await listCameras(stream.getVideoTracks()[0].getSettings().deviceId);
 }
@@ -1073,10 +1244,17 @@ function ensureOptionalModels() {
     baseOptions: { modelAssetPath: PERSON_MODEL }, runningMode: "VIDEO",
     outputConfidenceMasks: true, outputCategoryMask: false,
   }).then((t) => (personSeg = t));
-  if (ui.hair.checked && !hairP) hairP = createTask(ImageSegmenter, "włosy", {
-    baseOptions: { modelAssetPath: HAIR_MODEL }, runningMode: "IMAGE",
-    outputConfidenceMasks: true, outputCategoryMask: false,
-  }).then((t) => (hairSeg = t));
+  if (ui.hair.checked && !hairP) {
+    loading.add("włosy"); showLoading();
+    hairP = startHairWorker().then((ok) => {
+      if (ok) return true;
+      // Gdy wątek nie działa w tej przeglądarce – model w głównym wątku (rzadziej uruchamiany).
+      return createTask(ImageSegmenter, "włosy", {
+        baseOptions: { modelAssetPath: HAIR_MODEL }, runningMode: "IMAGE",
+        outputConfidenceMasks: true, outputCategoryMask: false,
+      }).then((t) => (hairSeg = t));
+    }).finally(() => { loading.delete("włosy"); showLoading(); });
+  }
 }
 
 async function init() {
@@ -1107,7 +1285,7 @@ async function init() {
     return;
   }
   ensureOptionalModels();
-  requestAnimationFrame(frame);
+  startLoop();
 }
 
 // ---------- interfejs ----------
