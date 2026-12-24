@@ -26,6 +26,9 @@
   .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: #e0a43a; box-shadow: 0 0 8px currentColor; }
   .chip.ok .dot { background: #4fd18b; }
   .chip.hidden { display: none; }
+  .chip.warn { color: #ffd38a; border-color: rgba(255, 190, 90, .35); }
+  #diagText { white-space: pre-wrap; word-break: break-word; font-size: 11px; color: var(--muted); background: rgba(0,0,0,.3);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 8px 0; max-height: 180px; overflow: auto; }
   #status { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center;
     text-align: center; padding: 24px; font-size: 17px; color: #cfd8ff; background: rgba(0,0,0,.55); }
   #status.hidden { display: none; }
@@ -99,6 +102,7 @@
       <div class="chip" id="fpsChip">– kl./s</div>
       <div class="chip hidden" id="loadChip"></div>
       <div class="chip hidden" id="compareChip">Podgląd bez efektów</div>
+      <div class="chip warn hidden" id="warnChip"></div>
     </div>
     <div id="status"><div class="spinner"></div><div id="statusText">Ładowanie modelu twarzy…</div></div>
   </div>
@@ -193,6 +197,12 @@
           <li>Dla tła <b>Zielone</b> dodaj do źródła filtr <b>Kluczowanie koloru</b> (Chroma Key).</li>
           <li>Na Discorda/Zooma: <b>Uruchom wirtualną kamerę</b> i wybierz <b>OBS Virtual Camera</b>.</li>
         </ol>
+      </details>
+      <details id="diagBox">
+        <summary>Diagnostyka (gdy się zacina)</summary>
+        <ul id="diagProblems"><li>Sprawdzam…</li></ul>
+        <pre id="diagText"></pre>
+        <button class="btn" id="diagCopy">📋 Kopiuj raport</button>
       </details>
       <details>
         <summary>Coś nie działa?</summary>
@@ -305,7 +315,10 @@ const TRACKED = [...new Set(EYES.flatMap((e) => [...e.contour, ...e.iris]))];
 const localF = new Map(TRACKED.map((i) => [i, [new OneEuro(), new OneEuro()]]));
 const headF = [new OneEuro(), new OneEuro(), new OneEuro(), new OneEuro()];
 const smoothed = [];
-const head = { cx: 0, cy: 0, vx: 0, vy: 0 };
+const local = new Map();      // kształt oka względem głowy (u, q)
+const head = { cx: 0, cy: 0, vx: 0, vy: 0 };      // głowa dla rysowanej klatki (z przewidywaniem ruchu)
+const headBase = { cx: 0, cy: 0, vx: 0, vy: 0 };  // głowa z ostatniego wykrycia
+let faceT = 0;                // kiedy kamera dała klatkę, na której ostatnio wykryto twarz
 const eyeAlpha = [0, 0], covered = [0, 0], darkRatio = [0, 0];
 let blinkCorr = 0;          // samokalibracja: które mrugnięcie (lewe/prawe) to które oko
 let lastFrameT = 0;
@@ -314,7 +327,7 @@ function resetSmoothing() {
   for (const f of localF.values()) { f[0].reset(); f[1].reset(); }
   headF.forEach((f) => f.reset());
   eyeAlpha[0] = eyeAlpha[1] = covered[0] = covered[1] = 0;
-  head.vx = 0;
+  head.vx = headBase.vx = 0; local.clear();
 }
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -330,16 +343,30 @@ function updateHeadAndEyes(t, w, h) {
   const vy = headF[3].filter(R[1] - L[1], t, gMin, gBeta, 5);
   const s2 = vx * vx + vy * vy;
   if (s2 < 1) return;
-  Object.assign(head, { cx, cy, vx, vy });
+  Object.assign(headBase, { cx, cy, vx, vy });
   const lMin = 4 * Math.pow(0.04, sm), lBeta = 2;
   for (const i of TRACKED) {
     const [px, py] = P(i);
     const dx = px - cx, dy = py - cy;
     const f = localF.get(i);
-    const u = f[0].filter((dx * vx + dy * vy) / s2, t, lMin, lBeta, 4);
-    const q = f[1].filter((-dx * vy + dy * vx) / s2, t, lMin, lBeta, 4);
-    smoothed[i] = { x: (cx + u * vx - q * vy) / w, y: (cy + u * vy + q * vx) / h };
+    local.set(i, [f[0].filter((dx * vx + dy * vy) / s2, t, lMin, lBeta, 4), f[1].filter((-dx * vy + dy * vx) / s2, t, lMin, lBeta, 4)]);
   }
+}
+
+// Gdy rysujemy klatkę nowszą niż ta, na której wykryto twarz, przesuwamy oczy o tyle,
+// o ile głowa zdążyła się w tym czasie ruszyć (prędkość z filtra). Bez tego oczy zostawałyby w tyle.
+function composeEyes(lagS, w, h) {
+  if (!headBase.vx || !local.size) return;
+  const lag = Math.min(0.2, Math.max(0, lagS));
+  const io = Math.hypot(headBase.vx, headBase.vy);
+  const clamp = (v, m) => Math.max(-m, Math.min(m, v));
+  let dx = headF[0].dx * lag, dy = headF[1].dx * lag;
+  const d = Math.hypot(dx, dy), lim = io * 0.6;
+  if (d > lim) { dx *= lim / d; dy *= lim / d; }
+  const cx = headBase.cx + dx, cy = headBase.cy + dy;
+  const vx = headBase.vx + clamp(headF[2].dx * lag, io * 0.15), vy = headBase.vy + clamp(headF[3].dx * lag, io * 0.15);
+  Object.assign(head, { cx, cy, vx, vy });
+  for (const [i, [u, q]] of local) smoothed[i] = { x: (cx + u * vx - q * vy) / w, y: (cy + u * vy + q * vx) / h };
 }
 
 // ---------- zasłonięte oczy ----------
@@ -433,12 +460,14 @@ function handCovers(e, w, h) {
   return best;
 }
 
-function updateTracking(now, w, h, newFace) {
+function updateTracking(now, w, h, newFace, lagMs = 0) {
   const t = now / 1000;
   const sm = val("smooth");
   const dt = Math.min(0.1, Math.max(0.001, t - lastFrameT)); lastFrameT = t;
-  const visible = rawFace && now - lastSeen < 350;   // krótkie zgubienie twarzy nie wyłącza efektu
-  if (visible && newFace) updateHeadAndEyes(t, w, h);
+  // Krótkie zgubienie twarzy nie wyłącza efektu (dłużej tolerujemy, gdy modele liczą wolno).
+  const visible = rawFace && now - lastSeen < Math.min(1500, 350 + 2.5 * (vwReady ? perf.latency || 0 : 0));
+  if (visible && newFace) updateHeadAndEyes(faceT / 1000, w, h);
+  if (visible) composeEyes(lagMs / 1000, w, h);
   if (now - handsSeen > 500) hands = [];
   roi = visible && head.vx && smoothed[33] ? grabRoi(w, h) : null;
 
@@ -482,7 +511,8 @@ function updateTracking(now, w, h, newFace) {
   if (!visible && eyeAlpha[0] === 0 && eyeAlpha[1] === 0) resetSmoothing();
   window.__oczy = { faceAge: Math.round(now - lastSeen), eyeAlpha: [...eyeAlpha], covered: [...covered],
     darkRatio: [...darkRatio], hands: hands.length, hair: !!hair, person: personReady, blinkCorr,
-    models: { worker: vwReady, hand: !!handLandmarker || vwModels.hands, person: !!personSeg || vwModels.person, hair: !!hairSeg, hairWorker: hairWorkerReady }, perf: Object.fromEntries(Object.entries(perf).map(([k, v]) => [k, +v.toFixed(1)])), autoEco };
+    live: liveMode, camFps: diag.camFps, outFps: diag.outFps,
+    models: { worker: vwReady, handWorker: !!handW, hand: !!handLandmarker || !!vwModels.hands || !!handW, person: !!personSeg || vwModels.person, hair: !!hairSeg, hairWorker: hairWorkerReady }, perf: Object.fromEntries(Object.entries(perf).map(([k, v]) => [k, +v.toFixed(1)])), autoEco };
 }
 
 window.__oczyDebug = () => ({ hair, head, perf });   // pomoc przy diagnozowaniu
@@ -719,6 +749,7 @@ self.onmessage = async (e) => {
   }
   if (m.type !== "frame") return;
   let data = null, size = 0;
+  const t0 = performance.now();
   try {
     seg.segment(m.bitmap, (res) => {
       const k = res.confidenceMasks;
@@ -729,10 +760,10 @@ self.onmessage = async (e) => {
     });
   } catch (err) { /* pomijamy tę klatkę */ }
   m.bitmap.close();
-  self.postMessage({ type: "result", data, size }, data ? [data.buffer] : []);
+  self.postMessage({ type: "result", data, size, ms: performance.now() - t0 }, data ? [data.buffer] : []);
 };
 })();`;
-let hairWorker = null, hairWorkerReady = false, hairBusy = false, hairPending = null;
+let hairSentAt = 0, hairWorker = null, hairWorkerReady = false, hairBusy = false, hairPending = null;
 function startHairWorker() {
   return new Promise((resolve) => {
     try {
@@ -747,6 +778,7 @@ function startHairWorker() {
       else if (m.type === "error") { console.warn("Wątek włosów:", m.message); fail(); }
       else if (m.type === "result") {
         if (m.data && hairPending) hair = { ...hairPending, data: m.data, size: m.size };
+        if (m.ms) perf.hairModel = perf.hairModel ? perf.hairModel * 0.8 + m.ms * 0.2 : m.ms;
         hairBusy = false;
       }
     };
@@ -1113,7 +1145,7 @@ function processFrame() {
       const res = landmarker.detectForVideo(video, nextTs());
       const lm = (res.faceLandmarks || [])[0];
       if (lm && lm.length >= 478) {
-        rawFace = lm; lastSeen = performance.now(); newFace = true;
+        rawFace = lm; lastSeen = performance.now(); faceT = t0; newFace = true;
         const cats = res.faceBlendshapes?.[0]?.categories;
         if (cats) {
           const get = (name) => cats.find((c) => c.categoryName === name)?.score ?? 0;
@@ -1157,11 +1189,14 @@ function maybeHair(now, needFace, mult, workerOnly) {
   if (workerOnly && !hairWorkerReady) return;
   if (!hairWorkerReady && !hairSeg) return;
   if (frameNo - lastRun.hair < (hairWorkerReady ? 6 : 10) * mult) return;
+  // Wolny model włosów (np. bez karty graficznej) uruchamiamy rzadziej, żeby nie przyblokował twarzy.
+  if (hairWorkerReady && now - hairSentAt < Math.max(200, 10 * (perf.hairModel || 0)) * mult) return;
+  hairSentAt = now;
   lastRun.hair = frameNo; timed("hair", () => segmentHair(now));
 }
 
-function finishFrame(t0, now, w, h, newFace, workerMs) {
-  updateTracking(now, w, h, newFace);
+function finishFrame(t0, now, w, h, newFace, workerMs, lagMs = 0) {
+  updateTracking(now, w, h, newFace, lagMs);
   render(w, h);
 
   // Automatyczny tryb oszczędny.
@@ -1174,9 +1209,13 @@ function finishFrame(t0, now, w, h, newFace, workerMs) {
   }
   fpsCount++;
   if (now - fpsT > 1000) {
-    $("fpsChip").textContent = `${Math.round((fpsCount * 1000) / (now - fpsT))} kl./s` + (autoEco && !ui.eco.checked ? " · oszczędny (auto)" : "");
+    diag.outFps = Math.round((fpsCount * 1000) / (now - fpsT));
+    diag.camFps = Math.round((camCount * 1000) / (now - fpsT));
+    camCount = 0;
+    $("fpsChip").textContent = `${diag.outFps} kl./s` + (autoEco && !ui.eco.checked ? " · oszczędny (auto)" : "") + (liveMode ? " · płynny obraz" : "");
     $("fpsChip").title = Object.entries(perf).map(([k, v]) => `${k}: ${v.toFixed(1)} ms`).join("\n");
     fpsCount = 0; fpsT = now;
+    updateDiag();
     const ok = rawFace && now - lastSeen < 500;
     $("faceChip").classList.toggle("ok", !!ok);
     $("faceText").textContent = ok ? "Twarz wykryta" : "Szukam twarzy…";
@@ -1207,7 +1246,7 @@ self.onmessage = async (e) => {
   if (m.type === "init") {
     try {
       files = await FilesetResolver.forVisionTasks(m.wasm);
-      face = await make(FaceLandmarker, m.opts);
+      if (m.opts) face = await make(FaceLandmarker, m.opts);
       self.postMessage({ type: "ready" });
     } catch (err) { self.postMessage({ type: "error", message: String(err) }); }
     return;
@@ -1223,7 +1262,7 @@ self.onmessage = async (e) => {
   if (m.type !== "frame") return;
   const b = m.bitmap, res = { type: "result", id: m.id, bitmap: b, times: {} }, transfer = [b];
   let t = performance.now();
-  try {
+  if (face) try {
     const r = face.detectForVideo(b, ts());
     const lm = (r.faceLandmarks || [])[0];
     if (lm && lm.length >= 478) {
@@ -1237,7 +1276,7 @@ self.onmessage = async (e) => {
       }
     }
   } catch (err) { res.error = String(err); }
-  res.times.face = performance.now() - t;
+  if (face) res.times.face = performance.now() - t;
   if (m.hands && hands) {
     t = performance.now();
     try {
@@ -1277,76 +1316,131 @@ const PERSON_OPTS = {
   baseOptions: { modelAssetPath: PERSON_MODEL }, runningMode: "VIDEO",
   outputConfidenceMasks: true, outputCategoryMask: false,
 };
-let vw = null, vwReady = false, vwBusy = false, vwSentAt = 0, vwId = 0, wantFrame = false;
-const vwModels = { hands: false, person: false }, vwLoad = {};
-function startVisionWorker() {
+let vw = null, vwReady = false, vwBusy = false, vwSentAt = 0, wantFrame = false;
+let vwModels = {}, vwApi = null;
+let liveMode = false, pendingNewFace = false, lastWorkerMs = 0, camCount = 0;
+function spawnVisionWorker(faceOpts, onResult) {
   return new Promise((resolve) => {
-    try { vw = new Worker(URL.createObjectURL(new Blob([VISION_WORKER_SRC], { type: "text/javascript" }))); }
-    catch { resolve(false); return; }
-    const fail = () => { vw?.terminate(); vw = null; vwReady = false; resolve(false); };
-    vw.onerror = (e) => { console.warn("Wątek modeli:", e.message); fail(); };
-    vw.onmessage = (e) => {
+    let w;
+    try { w = new Worker(URL.createObjectURL(new Blob([VISION_WORKER_SRC], { type: "text/javascript" }))); }
+    catch { resolve(null); return; }
+    const api = { w, models: {}, waiters: {}, dead: false,
+      load(what, opts) { return new Promise((r) => { api.waiters[what] = r; w.postMessage({ type: "load", what, opts }); }); } };
+    const fail = (msg) => { console.warn("Wątek modeli:", msg); api.dead = true; w.terminate(); resolve(null); };
+    w.onerror = (e) => fail(e.message);
+    w.onmessage = (e) => {
       const m = e.data;
-      if (m.type === "ready") { vwReady = true; resolve(true); }
-      else if (m.type === "error") { console.warn("Wątek modeli:", m.message); fail(); }
-      else if (m.type === "loaded") { vwModels[m.what] = m.ok; vwLoad[m.what]?.(); }
-      else if (m.type === "result") onVisionResult(m);
+      if (m.type === "ready") resolve(api);
+      else if (m.type === "error") fail(m.message);
+      else if (m.type === "loaded") { api.models[m.what] = m.ok; api.waiters[m.what]?.(m.ok); }
+      else if (m.type === "result") onResult(m);
     };
-    vw.postMessage({ type: "init", wasm: WASM_URL, opts: FACE_OPTS });
+    w.postMessage({ type: "init", wasm: WASM_URL, opts: faceOpts });
   });
 }
-function loadInWorker(what, name, opts) {
+async function startVisionWorker() {
+  vwApi = await spawnVisionWorker(FACE_OPTS, onVisionResult);
+  if (!vwApi) return false;
+  vw = vwApi.w; vwModels = vwApi.models; vwReady = true;
+  return true;
+}
+async function loadInWorker(api, what, name, opts) {
   loading.add(name); showLoading();
-  return new Promise((resolve) => {
-    vwLoad[what] = () => { loading.delete(name); showLoading(); resolve(vwModels[what]); };
-    vw.postMessage({ type: "load", what, opts });
-  });
+  try { return await api.load(what, opts); } finally { loading.delete(name); showLoading(); }
 }
+
+// Dłonie liczy drugi, osobny wątek – równolegle z twarzą, więc nie spowalnia obrazu.
+let handW = null, handBusy = false, handSentAt = 0;
+async function startHandWorker() {
+  const api = await spawnVisionWorker(null, onHandResult);
+  if (api && await loadInWorker(api, "hands", "dłonie", HAND_OPTS)) { handW = api; return true; }
+  api?.w.terminate();
+  return vwReady ? loadInWorker(vwApi, "hands", "dłonie", HAND_OPTS) : false;   // zapasowo: w wątku twarzy
+}
+function sendHands() {
+  if (!handW || handBusy || !out.width) return;
+  handBusy = true; handSentAt = performance.now();
+  createImageBitmap(video).then((bitmap) => handW.w.postMessage({ type: "frame", bitmap, hands: true }, [bitmap]))
+    .catch(() => { handBusy = false; });
+}
+function onHandResult(m) {
+  handBusy = false;
+  m.bitmap.close();
+  if (m.times.hands) perf.hands = perf.hands ? perf.hands * 0.9 + m.times.hands * 0.1 : m.times.hands;
+  if (m.hands) { hands = m.hands.map((hl) => hl.map((p) => [p[0] * out.width, p[1] * out.height])); handsSeen = performance.now(); }
+}
+
 function sendFrame() {
   if (!vwReady || vwBusy || !out.width || video.readyState < 2) return;
   vwBusy = true; wantFrame = false; vwSentAt = performance.now();
   frameNo++;
   const eco = ui.eco.checked || autoEco, mult = eco ? 2 : 1;
   const needFace = ui.effect.checked && rawFace && performance.now() - lastSeen < 1000;
-  // Sylwetka – co klatkę (w trybie oszczędnym co drugą); dłonie – co 3. klatkę (co 6.).
   const person = vwModels.person && bgMode !== "none" && frameNo - lastRun.person >= mult;
-  const handsNow = vwModels.hands && ui.cover.checked && needFace && frameNo - lastRun.hands >= 3 * mult;
   if (person) lastRun.person = frameNo;
-  if (handsNow) lastRun.hands = frameNo;
-  const id = ++vwId;
+  let handsNow = false;
+  if (ui.cover.checked && needFace && frameNo - lastRun.hands >= (handW ? 2 : 3) * mult) {
+    // Wolny model dłoni nie może zająć całego procesora – odstęp rośnie razem z jego czasem.
+    if (handW) { if (!handBusy && performance.now() - handSentAt > Math.max(60, (perf.hands > 100 ? 8 : 3) * (perf.hands || 0)) * mult) { lastRun.hands = frameNo; sendHands(); } }
+    else if (vwModels.hands) { lastRun.hands = frameNo; handsNow = true; }
+  }
+  const sentAt = vwSentAt;
   createImageBitmap(video).then((bitmap) => {
-    vw.postMessage({ type: "frame", id, bitmap, hands: handsNow, person, segW: segC.width, segH: segC.height }, [bitmap]);
+    vw.postMessage({ type: "frame", sentAt, bitmap, hands: handsNow, person, segW: segC.width, segH: segC.height }, [bitmap]);
   }).catch(() => { vwBusy = false; });
 }
 function onVisionResult(m) {
   vwBusy = false;
   const b = m.bitmap, w = out.width, h = out.height;
+  const now = performance.now();
+  const latency = now - vwSentAt;
+  perf.latency = perf.latency ? perf.latency * 0.9 + latency * 0.1 : latency;
+  // Gdy modele są wolne, nie czekamy z obrazem: pokazujemy każdą klatkę z kamery od razu,
+  // a oczy przesuwamy o przewidziany ruch głowy („płynny obraz”).
+  if (!liveMode && perf.latency > 50) liveMode = true;
+  else if (liveMode && perf.latency < 32) liveMode = false;
   if (b.width !== w || b.height !== h) { b.close(); if (wantFrame) sendFrame(); return; }   // zmieniono kamerę
-  const t0 = performance.now();
-  lastProcessed = t0;
+  lastProcessed = now;
   let workerMs = 0;
   for (const [k, v] of Object.entries(m.times)) { perf[k] = perf[k] ? perf[k] * 0.9 + v * 0.1 : v; workerMs += v; }
+  lastWorkerMs = workerMs;
   let newFace = false;
   if (m.face) {
     const a = m.face, lm = new Array(a.length / 3);
     for (let i = 0; i < lm.length; i++) lm[i] = { x: a[i * 3], y: a[i * 3 + 1], z: a[i * 3 + 2] };
-    rawFace = lm; lastSeen = t0; newFace = true;
+    rawFace = lm; lastSeen = now; faceT = vwSentAt; newFace = true;
     if (m.blinks) blinks = m.blinks;
   }
-  if (m.hands) { hands = m.hands.map((hl) => hl.map((p) => [p[0] * w, p[1] * h])); handsSeen = t0; }
+  if (m.hands) { hands = m.hands.map((hl) => hl.map((p) => [p[0] * w, p[1] * h])); handsSeen = now; }
   if (m.person) timed("personMask", () => applyPersonMask(m.person, m.pw, m.ph));
-  src = b;
-  try {
-    const mult = ui.eco.checked || autoEco ? 2 : 1;
-    maybeHair(t0, ui.effect.checked && rawFace && t0 - lastSeen < 1000, mult, false);
-    finishFrame(t0, t0, w, h, newFace, workerMs);
-  } finally { src = video; b.close(); }
+  if (liveMode) {
+    if (newFace) pendingNewFace = true;
+    b.close();
+  } else {
+    src = b;
+    try {
+      const mult = ui.eco.checked || autoEco ? 2 : 1;
+      maybeHair(now, ui.effect.checked && rawFace && now - lastSeen < 1000, mult, false);
+      finishFrame(now, now, w, h, newFace, workerMs, 0);
+    } finally { src = video; b.close(); }
+  }
   if (wantFrame) sendFrame();   // kamera dała już nową klatkę – od razu następna
+}
+function renderLive() {
+  const w = out.width, h = out.height;
+  if (!w || video.readyState < 2) return;
+  const now = performance.now();
+  src = video;
+  const mult = ui.eco.checked || autoEco ? 2 : 1;
+  maybeHair(now, ui.effect.checked && rawFace && now - lastSeen < 1000, mult, false);
+  const nf = pendingNewFace; pendingNewFace = false;
+  finishFrame(now, now, w, h, nf, lastWorkerMs, now - faceT);
 }
 
 // Pętla napędzana nowymi klatkami z kamery (requestVideoFrameCallback). Zapasowo – zwykła pętla animacji.
 function tick() {
-  if (vwReady) { wantFrame = true; sendFrame(); }
+  camCount++;
+  if (vwReady) { wantFrame = true; sendFrame(); if (liveMode) renderLive(); }
   else processFrame();
 }
 function onVideoFrame() {
@@ -1363,15 +1457,59 @@ function startLoop() {
     video.requestVideoFrameCallback(onVideoFrame);
     setInterval(() => {
       if (!document.hidden && video.readyState >= 2 && performance.now() - lastProcessed > 1500) {
-        if (vwReady && vwBusy && performance.now() - vwSentAt > 5000) {
+        if (vwReady && vwBusy && performance.now() - vwSentAt > 15000) {
           // Wątek modeli przestał odpowiadać – przechodzimy na modele w głównym wątku.
           console.warn("Wątek modeli nie odpowiada – przełączam na główny wątek.");
-          vw.terminate(); vw = null; vwReady = false; vwBusy = false;
+          vw.terminate(); vw = null; vwReady = false; vwBusy = false; liveMode = false;
+          handW?.w.terminate(); handW = null;
           loadMainModels();
         } else if (!useRaf && !vwReady) { useRaf = true; requestAnimationFrame(onRaf); }
       }
     }, 1000);
   } else { useRaf = true; requestAnimationFrame(onRaf); }
+}
+
+// ---------- diagnostyka ----------
+// Sama sprawdza najczęstsze przyczyny zacinania i mówi, co zrobić.
+const diag = { outFps: 0, camFps: 0, gpu: "?", softGpu: false, hiddenCount: 0 };
+(function detectGpu() {
+  try {
+    const gl = document.createElement("canvas").getContext("webgl2") || document.createElement("canvas").getContext("webgl");
+    if (!gl) { diag.gpu = "brak WebGL"; diag.softGpu = true; return; }
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    diag.gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    diag.softGpu = /swiftshader|llvmpipe|software|basic render|microsoft basic/i.test(diag.gpu);
+  } catch { diag.gpu = "nieznana"; }
+})();
+document.addEventListener("visibilitychange", () => { if (document.hidden) diag.hiddenCount++; });
+function diagProblems() {
+  const p = [];
+  if (diag.softGpu) p.push("Przeglądarka NIE używa karty graficznej – modele liczą się na procesorze, bardzo wolno. Włącz: Ustawienia przeglądarki → System → „Używaj akceleracji grafiki, jeśli jest dostępna”, potem uruchom przeglądarkę ponownie.");
+  const camSet = stream?.getVideoTracks()[0]?.getSettings();
+  if (diag.camFps && diag.camFps < 20) p.push(`Kamera daje tylko ${diag.camFps} kl./s – to zwykle przez słabe światło (kamerka wydłuża naświetlanie). Zapal światło przed sobą.`);
+  if (perf.face > 40) p.push(`Model twarzy liczy się ${Math.round(perf.face)} ms na klatkę – komputer jest za wolny na pełną jakość. Wybierz rozdzielczość 480p i wyłącz „Omijaj włosy”.`);
+  if (diag.hiddenCount) p.push(`Okno przeglądarki było ${diag.hiddenCount}× zminimalizowane lub zasłonięte – przeglądarka wtedy wstrzymuje stronę. Nie minimalizuj okna przy streamie (może stać pod Streamlabs, ale nie zminimalizowane).`);
+  if (camSet && camSet.height > 720 && perf.face > 20) p.push("Rozdzielczość 1080p obciąża komputer – wybierz 720p.");
+  return p;
+}
+function diagReport() {
+  const s = stream?.getVideoTracks()[0]?.getSettings() || {};
+  return [
+    `Obraz: ${diag.outFps} kl./s, kamera: ${diag.camFps} kl./s (${s.width || "?"}×${s.height || "?"}, ustawione ${s.frameRate ? Math.round(s.frameRate) : "?"} kl./s)`,
+    `Karta graficzna: ${diag.gpu}${diag.softGpu ? " (PROGRAMOWA!)" : ""}`,
+    `Tryb: ${vwReady ? "wątek modeli" : "główny wątek"}${handW ? " + wątek dłoni" : ""}${hairWorkerReady ? " + wątek włosów" : ""}${liveMode ? ", płynny obraz" : ""}${autoEco || ui.eco.checked ? ", oszczędny" : ""}`,
+    "Czasy: " + Object.entries(perf).map(([k, v]) => `${k} ${v.toFixed(1)} ms`).join(", "),
+    `Przeglądarka: ${navigator.userAgent}`,
+  ].join("\n");
+}
+function updateDiag() {
+  const probs = diagProblems();
+  const warn = $("warnChip");
+  warn.classList.toggle("hidden", !probs.length);
+  warn.textContent = probs.length ? `⚠ ${probs.length === 1 ? "1 problem" : probs.length + " problemy"} z płynnością – zobacz panel „Diagnostyka”` : "";
+  if (!$("diagBox").open) return;
+  $("diagProblems").innerHTML = probs.length ? probs.map((t) => `<li>${t}</li>`).join("") : "<li>Nie widzę problemów.</li>";
+  $("diagText").textContent = diagReport();
 }
 
 // ---------- kamera ----------
@@ -1428,8 +1566,8 @@ async function createTask(Task, name, opts) {
 let handP = null, personP = null, hairP = null;
 function ensureOptionalModels() {
   if (vwReady) {
-    if (ui.cover.checked && !handP) handP = loadInWorker("hands", "dłonie", HAND_OPTS);
-    if (bgMode !== "none" && !personP) personP = loadInWorker("person", "tło", PERSON_OPTS);
+    if (ui.cover.checked && !handP) handP = startHandWorker();
+    if (bgMode !== "none" && !personP) personP = loadInWorker(vwApi, "person", "tło", PERSON_OPTS);
   } else if (files) {
     if (ui.cover.checked && !handP) handP = createTask(HandLandmarker, "dłonie", HAND_OPTS).then((t) => (handLandmarker = t));
     if (bgMode !== "none" && !personP) personP = createTask(ImageSegmenter, "tło", PERSON_OPTS).then((t) => (personSeg = t));
@@ -1562,6 +1700,13 @@ function bindUI() {
   const toggleClean = () => document.body.classList.toggle("clean");
   const toggleFull = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
   $("hide").addEventListener("click", togglePanel);
+  $("diagBox").addEventListener("toggle", updateDiag);
+  $("diagCopy").addEventListener("click", async () => {
+    const txt = diagReport() + "\n" + diagProblems().join("\n");
+    try { await navigator.clipboard.writeText(txt); $("diagCopy").textContent = "✔ Skopiowano – wklej mi w czacie"; }
+    catch { $("diagCopy").textContent = "Zaznacz tekst wyżej i skopiuj (Ctrl+C)"; }
+    setTimeout(() => ($("diagCopy").textContent = "📋 Kopiuj raport"), 3000);
+  });
   $("clean").addEventListener("click", toggleClean);
   $("full").addEventListener("click", toggleFull);
   document.addEventListener("keydown", (e) => {
