@@ -407,7 +407,8 @@ const pct = (arr, p) => arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr
 
 // Maska włosów jest zapisana względem głowy, więc pasuje nawet wtedy, gdy ma kilka klatek.
 function hairMapper() {
-  if (!hair || !ui.hair.checked || performance.now() - hair.t > 1500 || !head.vx) return null;
+  // Maska jest zapisana względem głowy, więc może mieć kilka sekund (włosy ruszają się razem z głową).
+  if (!hair || !ui.hair.checked || performance.now() - hair.t > 12000 || !head.vx) return null;
   const h0 = hair.head, d1 = head.vx * head.vx + head.vy * head.vy;
   const zr = (h0.vx * head.vx + h0.vy * head.vy) / d1, zi = (h0.vy * head.vx - h0.vx * head.vy) / d1;
   const k = hair.size / hair.s;
@@ -644,7 +645,7 @@ function processEye(e, n, w, h, base, strength, irisAmt, ov) {
       const px = rx + x + 0.5 - icx, py = ry + y + 0.5 - icy;
       const dn = Math.hypot(px, py) / ir;   // 1 = brzeg tęczówki
 
-      if (hairF) m *= 1 - smoothstep(0.3, 0.65, hairF(rx + x, ry + y));
+      if (hairF) m *= 1 - smoothstep(0.2, 0.5, hairF(rx + x, ry + y));
       // Skóra powiek (brzeg maski) i różowy kącik przy nosie zostają naturalne; środek białka zawsze dostaje efekt.
       if (dn > 1.15) {
         const edge = 1 - smoothstep(150, 250, mask[mi + 3]);
@@ -781,7 +782,7 @@ function startHairWorker() {
       if (m.type === "ready") { hairWorkerReady = true; resolve(true); }
       else if (m.type === "error") { console.warn("Wątek włosów:", m.message); fail(m.message); }
       else if (m.type === "result") {
-        if (m.data && hairPending) hair = { ...hairPending, data: m.data, size: m.size };
+        if (m.data && hairPending) hair = { ...hairPending, data: thickenHair(m.data, m.size), size: m.size };
         if (m.ms) perf.hairModel = perf.hairModel ? perf.hairModel * 0.8 + m.ms * 0.2 : m.ms;
         hairBusy = false;
       }
@@ -795,6 +796,17 @@ function cropForHair() {
   hrc.fillStyle = "#000"; hrc.fillRect(0, 0, 256, 256);
   hrc.drawImage(src, x, y, s, s, 0, 0, 256, 256);
   return { x, y, s, head: { ...head } };
+}
+// Pojedyncze cienkie kosmyki model widzi słabo (cieńsze niż piksel jego maski) – lekko je pogrubiamy.
+function thickenHair(d, n) {
+  const o = new Float32Array(d.length);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let m = 0;
+    for (let dy = -1; dy <= 1; dy++) { const yy = y + dy; if (yy < 0 || yy >= n) continue;
+      for (let dx = -1; dx <= 1; dx++) { const xx = x + dx; if (xx >= 0 && xx < n && d[yy * n + xx] > m) m = d[yy * n + xx]; } }
+    o[y * n + x] = Math.max(d[y * n + x], m * 0.85);
+  }
+  return o;
 }
 function segmentHair(now) {
   if (!smoothed[33] || !head.vx) return;
@@ -821,7 +833,7 @@ function segmentHairMain(now) {
       const acc = m.length > 5 ? m[5].getAsFloat32Array() : null;   // 5 = dodatki (np. oprawki okularów)
       const data = new Float32Array(arr.length);
       for (let i = 0; i < arr.length; i++) data[i] = acc ? Math.max(arr[i], acc[i] * 0.8) : arr[i];
-      hair = { data, x, y, s, size: m[1].width, t: now, head: snap };
+      hair = { data: thickenHair(data, m[1].width), x, y, s, size: m[1].width, t: now, head: snap };
     });
   } catch (e) { console.warn(e); }
 }
@@ -1198,7 +1210,7 @@ function maybeHair(now, needFace, mult, workerOnly) {
   if (!hairWorkerReady && (!hairSeg || mainSkipped.includes("omijanie włosów"))) return;
   if (frameNo - lastRun.hair < (hairWorkerReady ? 6 : 10) * mult) return;
   // Wolny model włosów (np. bez karty graficznej) uruchamiamy rzadziej, żeby nie przyblokował twarzy.
-  if (hairWorkerReady && now - hairSentAt < Math.max(200, (cpuOnly() ? 20 : 10) * (perf.hairModel || 0)) * mult) return;
+  if (hairWorkerReady && now - hairSentAt < Math.max(250, 3 * (perf.hairModel || 0)) * mult) return;
   hairSentAt = now;
   lastRun.hair = frameNo; timed("hair", () => segmentHair(now));
 }
