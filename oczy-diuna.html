@@ -375,7 +375,7 @@ const local = new Map();      // kształt oka względem głowy (u, q)
 const head = { cx: 0, cy: 0, vx: 0, vy: 0 };      // głowa dla rysowanej klatki (z przewidywaniem ruchu)
 const headBase = { cx: 0, cy: 0, vx: 0, vy: 0 };  // głowa z ostatniego wykrycia
 let faceT = 0;                // kiedy kamera dała klatkę, na której ostatnio wykryto twarz
-const eyeAlpha = [0, 0], covered = [0, 0], darkRatio = [0, 0];
+const eyeAlpha = [0, 0], covered = [0, 0], darkRatio = [0, 0], dbgHair = [0, 0];
 let blinkCorr = 0;          // samokalibracja: które mrugnięcie (lewe/prawe) to które oko
 let lastFrameT = 0;
 
@@ -383,7 +383,7 @@ function resetSmoothing() {
   for (const f of localF.values()) { f[0].reset(); f[1].reset(); }
   headF.forEach((f) => f.reset());
   eyeAlpha[0] = eyeAlpha[1] = covered[0] = covered[1] = 0;
-  head.vx = headBase.vx = 0; local.clear();
+  head.vx = headBase.vx = 0; local.clear(); tpl = null; trackShift = null;
 }
 const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -411,18 +411,89 @@ function updateHeadAndEyes(t, w, h) {
 
 // Gdy rysujemy klatkę nowszą niż ta, na której wykryto twarz, przesuwamy oczy o tyle,
 // o ile głowa zdążyła się w tym czasie ruszyć (prędkość z filtra). Bez tego oczy zostawałyby w tyle.
+function predictShift(lagS) {
+  const lag = Math.min(0.2, Math.max(0, lagS));
+  const io = Math.hypot(headBase.vx, headBase.vy);
+  let dx = headF[0].dx * lag, dy = headF[1].dx * lag;
+  const d = Math.hypot(dx, dy), lim = io * 0.6;
+  if (d > lim) { dx *= lim / d; dy *= lim / d; }
+  return [dx, dy];
+}
 function composeEyes(lagS, w, h) {
   if (!headBase.vx || !local.size) return;
   const lag = Math.min(0.2, Math.max(0, lagS));
   const io = Math.hypot(headBase.vx, headBase.vy);
   const clamp = (v, m) => Math.max(-m, Math.min(m, v));
-  let dx = headF[0].dx * lag, dy = headF[1].dx * lag;
-  const d = Math.hypot(dx, dy), lim = io * 0.6;
-  if (d > lim) { dx *= lim / d; dy *= lim / d; }
+  // Przesunięcie od klatki z wykrycia: zmierzone na obrazie (śledzenie), a gdy się nie da – przewidziane z prędkości.
+  let [dx, dy] = trackShift && lag > 0 ? trackShift : predictShift(lag);
   const cx = headBase.cx + dx, cy = headBase.cy + dy;
   const vx = headBase.vx + clamp(headF[2].dx * lag, io * 0.15), vy = headBase.vy + clamp(headF[3].dx * lag, io * 0.15);
   Object.assign(head, { cx, cy, vx, vy });
   for (const [i, [u, q]] of local) smoothed[i] = { x: (cx + u * vx - q * vy) / w, y: (cy + u * vy + q * vx) / h };
+}
+
+// ---------- śledzenie oczu obrazem między wynikami modelu ----------
+// Model twarzy bez karty graficznej nie nadąża za każdą klatką. Zapamiętujemy wycinek obrazu wokół oczu
+// z klatki, na której model znalazł twarz, i w każdej nowej klatce szukamy, gdzie ten wycinek się przesunął.
+// To prawdziwy pomiar ruchu (nie zgadywanie), więc oczy trzymają się twarzy także przy szybkich ruchach.
+const TS = 0.5;                         // skala wycinków (połowa rozdzielczości)
+const [tplC, tplCtx] = canvas(1, 1, true);
+const [curC, curCtx] = canvas(1, 1, true);
+let tpl = null, trackShift = null;
+const gray = (d, n) => { const g = new Uint8Array(n); for (let i = 0; i < n; i++) g[i] = (d[i * 4] + 2 * d[i * 4 + 1] + d[i * 4 + 2]) >> 2; return g; };
+function captureTemplate(bitmap, lm, w, h, t) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const e of EYES) for (const i of e.contour) { const p = lm[i]; x0 = Math.min(x0, p.x * w); x1 = Math.max(x1, p.x * w); y0 = Math.min(y0, p.y * h); y1 = Math.max(y1, p.y * h); }
+  const ew = (x1 - x0) * 0.25;
+  x0 = Math.max(0, Math.round(x0 - ew * 0.3)); x1 = Math.min(w, Math.round(x1 + ew * 0.3));
+  y0 = Math.max(0, Math.round(y0 - ew * 0.5)); y1 = Math.min(h, Math.round(y1 + ew * 0.6));
+  const bw = x1 - x0, bh = y1 - y0;
+  if (bw < 16 || bh < 8) { tpl = null; return; }
+  const tw = Math.round(bw * TS), th = Math.round(bh * TS), k = bitmap.width / w;
+  tplC.width = tw; tplC.height = th;
+  tplCtx.drawImage(bitmap, x0 * k, y0 * k, bw * k, bh * k, 0, 0, tw, th);
+  tpl = { x: x0, y: y0, w: bw, h: bh, tw, th, data: gray(tplCtx.getImageData(0, 0, tw, th).data, tw * th), t };
+}
+function sad(T, tw, th, C, cw, ox, oy, step, best) {
+  let s = 0;
+  for (let y = 0; y < th; y += step) {
+    const ti = y * tw, ci = (y + oy) * cw + ox;
+    for (let x = 0; x < tw; x += step) { const d = T[ti + x] - C[ci + x]; s += d < 0 ? -d : d; }
+    if (s >= best) return s;           // ten wariant już przegrał – nie liczymy dalej
+  }
+  return s;
+}
+function trackEyes(now, w, h) {
+  trackShift = null;
+  if (!tpl || !headBase.vx || now - tpl.t > 700) return;
+  const io = Math.hypot(headBase.vx, headBase.vy);
+  const [px, py] = predictShift((now - tpl.t) / 1000);
+  const R = Math.round(Math.max(10, io * 0.4) * TS);           // zasięg szukania (w pikselach wycinka)
+  const { tw, th, data: T } = tpl;
+  // Obszar bieżącej klatki: wycinek przesunięty o przewidywanie ± zasięg.
+  const sx = Math.round((tpl.x + px) * TS) - R, sy = Math.round((tpl.y + py) * TS) - R;
+  const cw = tw + 2 * R, ch = th + 2 * R;
+  curC.width = cw; curC.height = ch;
+  curCtx.fillStyle = "#000"; curCtx.fillRect(0, 0, cw, ch);
+  curCtx.drawImage(video, sx / TS, sy / TS, cw / TS, ch / TS, 0, 0, cw, ch);
+  const C = gray(curCtx.getImageData(0, 0, cw, ch).data, cw * ch);
+  // Najpierw zgrubnie (co 2. pozycja, co 2. piksel), potem dokładnie wokół najlepszej.
+  let best = Infinity, bx = R, by = R;
+  for (let oy = 0; oy <= 2 * R; oy += 2) for (let ox = 0; ox <= 2 * R; ox += 2) {
+    const v = sad(T, tw, th, C, cw, ox, oy, 3, best);
+    if (v < best) { best = v; bx = ox; by = oy; }
+  }
+  best = Infinity;
+  let fx = bx, fy = by;
+  for (let oy = Math.max(0, by - 2); oy <= Math.min(2 * R, by + 2); oy++) for (let ox = Math.max(0, bx - 2); ox <= Math.min(2 * R, bx + 2); ox++) {
+    const v = sad(T, tw, th, C, cw, ox, oy, 2, best);
+    if (v < best) { best = v; fx = ox; fy = oy; }
+  }
+  const perPx = best / (Math.ceil(tw / 2) * Math.ceil(th / 2));
+  diag.trackErr = perPx;
+  if (perPx > 28) return;                                     // słabe dopasowanie (np. dłoń przed twarzą) – zostaje przewidywanie
+  // Pozycja wycinka w bieżącej klatce względem klatki z wykrycia (w pełnej rozdzielczości).
+  trackShift = [(sx + fx) / TS - tpl.x, (sy + fy) / TS - tpl.y];
 }
 
 // ---------- zasłonięte oczy ----------
@@ -484,8 +555,12 @@ function eyeDarkness(e, w, h) {
   const cheek = sampleLuma(ex + nx * eyeW * 0.95, ey + ny * eyeW * 0.95, eyeW * 0.25);
   const nose = sampleLuma(head.cx + nx * eyeW * 0.15, head.cy + ny * eyeW * 0.15, eyeW * 0.15);
   const ref = Math.max(pct(cheek, 0.5), pct(nose, 0.5), 25);
+  // Faktura: kosmyki włosów to jasne i ciemne pasma (duży rozrzut jasności), dłoń czy kartka są gładkie.
+  irisTexture[eyeIndex(e)] = (pct(iris, 0.85) - pct(iris, 0.15)) / ref;
   return pct(iris, 0.15) / ref;
 }
+const irisTexture = [0, 0];
+const eyeIndex = (e) => (e === EYES[0] ? 0 : 1);
 function distToSeg(x, y, a, b) {
   const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
   const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2)) : 0;
@@ -524,7 +599,10 @@ function updateTracking(now, w, h, newFace, lagMs = 0) {
   // Krótkie zgubienie twarzy nie wyłącza efektu (dłużej tolerujemy, gdy modele liczą wolno).
   const visible = rawFace && now - lastSeen < Math.min(1500, 350 + 2.5 * (vwReady ? perf.latency || 0 : 0));
   if (visible && newFace) updateHeadAndEyes(faceT / 1000, w, h);
-  if (visible) composeEyes(lagMs / 1000, w, h);
+  if (visible) {
+    if (lagMs > 0) timed("track", () => trackEyes(now, w, h)); else trackShift = null;
+    composeEyes(lagMs / 1000, w, h);
+  }
   if (now - handsSeen > 500) hands = [];
   roi = visible && head.vx && smoothed[33] ? grabRoi(w, h) : null;
 
@@ -556,7 +634,10 @@ function updateTracking(now, w, h, newFace, lagMs = 0) {
           darkRatio[n] = eyeDarkness(e, w, h);
           // Kosmyk włosów na źrenicy to nie zasłonięcie – włosy omija maska włosów, piksel po pikselu.
           const hairOnIris = hairAt(smoothed[e.iris[0]].x * w, smoothed[e.iris[0]].y * h);
-          const cov = Math.max(smoothstep(0.55, 0.8, darkRatio[n]) * (1 - smoothstep(0.3, 0.6, hairOnIris)), smoothstep(0.25, 0.6, handCovers(e, w, h)));
+          // Model włosów potrafi wziąć gładką zasłonę za włosy – liczy się tylko, gdy widać fakturę kosmyków.
+          const hairTrust = hairOnIris * smoothstep(0.12, 0.3, irisTexture[n]);
+          dbgHair[n] = hairTrust;
+          const cov = Math.max(smoothstep(0.55, 0.8, darkRatio[n]) * (1 - smoothstep(0.3, 0.6, hairTrust)), smoothstep(0.25, 0.6, handCovers(e, w, h)));
           covered[n] += (cov - covered[n]) * Math.min(1, kCover * 2);
         }
       } else covered[n] = 0;
@@ -567,7 +648,7 @@ function updateTracking(now, w, h, newFace, lagMs = 0) {
   });
   if (!visible && eyeAlpha[0] === 0 && eyeAlpha[1] === 0) resetSmoothing();
   window.__oczy = { faceAge: Math.round(now - lastSeen), eyeAlpha: [...eyeAlpha], covered: [...covered],
-    darkRatio: [...darkRatio], hands: hands.length, hair: !!hair, person: personReady, blinkCorr,
+    darkRatio: [...darkRatio], hairIris: [...dbgHair], texture: [...irisTexture], hands: hands.length, hair: !!hair, person: personReady, blinkCorr,
     live: liveMode, camFps: diag.camFps, outFps: diag.outFps,
     models: { worker: vwReady, handWorker: !!handW, hand: !!handLandmarker || !!vwModels.hands || !!handW, person: !!personSeg || vwModels.person, hair: !!hairSeg, hairWorker: hairWorkerReady }, perf: Object.fromEntries(Object.entries(perf).map(([k, v]) => [k, +v.toFixed(1)])), autoEco };
 }
@@ -1504,7 +1585,7 @@ function onVisionResult(m) {
   if (m.hands) { hands = m.hands.map((hl) => hl.map((p) => [p[0] * w, p[1] * h])); handsSeen = now; }
   if (m.person) timed("personMask", () => applyPersonMask(m.person, m.pw, m.ph));
   if (liveMode || m.small) {
-    if (newFace) pendingNewFace = true;
+    if (newFace) { pendingNewFace = true; timed("template", () => captureTemplate(b, rawFace, w, h, vwSentAt)); }
     b.close();
   } else {
     src = b;
