@@ -744,7 +744,8 @@ self.onmessage = async (e) => {
       const make = (delegate) => ImageSegmenter.createFromOptions(files, {
         baseOptions: { modelAssetPath: m.model, delegate }, runningMode: "IMAGE",
         outputConfidenceMasks: true, outputCategoryMask: false });
-      try { seg = await make("GPU"); } catch { seg = await make("CPU"); }
+      if (m.cpu) seg = await make("CPU");
+      else try { seg = await make("GPU"); } catch { seg = await make("CPU"); }
       self.postMessage({ type: "ready" });
     } catch (err) { self.postMessage({ type: "error", message: String(err) }); }
     return;
@@ -772,19 +773,19 @@ function startHairWorker() {
       const url = URL.createObjectURL(new Blob([HAIR_WORKER_SRC], { type: "text/javascript" }));
       hairWorker = new Worker(url);
     } catch { resolve(false); return; }
-    const fail = () => { hairWorker?.terminate(); hairWorker = null; resolve(false); };
-    hairWorker.onerror = fail;
+    const fail = (msg) => { diag.hairErr = String(msg || "nieznany błąd"); hairWorker?.terminate(); hairWorker = null; resolve(false); };
+    hairWorker.onerror = (e) => fail(e.message || "błąd ładowania wątku");
     hairWorker.onmessage = (e) => {
       const m = e.data;
       if (m.type === "ready") { hairWorkerReady = true; resolve(true); }
-      else if (m.type === "error") { console.warn("Wątek włosów:", m.message); fail(); }
+      else if (m.type === "error") { console.warn("Wątek włosów:", m.message); fail(m.message); }
       else if (m.type === "result") {
         if (m.data && hairPending) hair = { ...hairPending, data: m.data, size: m.size };
         if (m.ms) perf.hairModel = perf.hairModel ? perf.hairModel * 0.8 + m.ms * 0.2 : m.ms;
         hairBusy = false;
       }
     };
-    hairWorker.postMessage({ type: "init", wasm: WASM_URL, model: HAIR_MODEL });
+    hairWorker.postMessage({ type: "init", wasm: WASM_URL, model: HAIR_MODEL, cpu: cpuOnly() });
   });
 }
 function cropForHair() {
@@ -1128,6 +1129,7 @@ function timed(name, fn) {
   try { return fn(); } finally { const v = performance.now() - a; perf[name] = perf[name] ? perf[name] * 0.9 + v * 0.1 : v; }
 }
 const lastRun = { hands: -1e9, hair: -1e9, person: -1e9 };
+const mainSkipped = [];
 let autoEco = false, slowSince = 0, fastSince = 0, lastTs = 0, lastProcessed = 0, useRaf = false;
 const nextTs = () => (lastTs = Math.max(performance.now(), lastTs + 0.01));
 let fpsCount = 0, fpsT = performance.now();
@@ -1165,8 +1167,11 @@ function processFrame() {
   }
   // Jedno z cięższych zadań na klatkę – to, które najdłużej czeka.
   const due = [];
-  if (handLandmarker && ui.cover.checked && needFace) due.push(["hands", (frameNo - lastRun.hands) / (3 * mult)]);
-  if (hairSeg && !hairWorkerReady && ui.hair.checked && needFace && head.vx) due.push(["hair", (frameNo - lastRun.hair) / (10 * mult)]);
+  // Bez wątków ciężki model zatrzymuje obraz – jeśli liczy się za długo, pomijamy go.
+  if (perf.hands > 45 && !mainSkipped.includes("wykrywanie dłoni")) mainSkipped.push("wykrywanie dłoni");
+  if (perf.hair > 60 && !hairWorkerReady && !mainSkipped.includes("omijanie włosów")) mainSkipped.push("omijanie włosów");
+  if (handLandmarker && ui.cover.checked && needFace && !mainSkipped.includes("wykrywanie dłoni")) due.push(["hands", (frameNo - lastRun.hands) / (3 * mult)]);
+  if (hairSeg && !hairWorkerReady && ui.hair.checked && needFace && head.vx && !mainSkipped.includes("omijanie włosów")) due.push(["hair", (frameNo - lastRun.hair) / (10 * mult)]);
   const pick = due.filter((d) => d[1] >= 1).sort((a, b) => b[1] - a[1])[0];
   if (pick?.[0] === "hands") {
     lastRun.hands = frameNo;
@@ -1189,10 +1194,10 @@ function processFrame() {
 function maybeHair(now, needFace, mult, workerOnly) {
   if (!ui.hair.checked || !needFace || !head.vx) return;
   if (workerOnly && !hairWorkerReady) return;
-  if (!hairWorkerReady && !hairSeg) return;
+  if (!hairWorkerReady && (!hairSeg || mainSkipped.includes("omijanie włosów"))) return;
   if (frameNo - lastRun.hair < (hairWorkerReady ? 6 : 10) * mult) return;
   // Wolny model włosów (np. bez karty graficznej) uruchamiamy rzadziej, żeby nie przyblokował twarzy.
-  if (hairWorkerReady && now - hairSentAt < Math.max(200, 10 * (perf.hairModel || 0)) * mult) return;
+  if (hairWorkerReady && now - hairSentAt < Math.max(200, (cpuOnly() ? 20 : 10) * (perf.hairModel || 0)) * mult) return;
   hairSentAt = now;
   lastRun.hair = frameNo; timed("hair", () => segmentHair(now));
 }
@@ -1212,8 +1217,8 @@ function finishFrame(t0, now, w, h, newFace, workerMs, lagMs = 0) {
   fpsCount++;
   if (now - fpsT > 1000) {
     diag.outFps = Math.round((fpsCount * 1000) / (now - fpsT));
-    diag.camFps = Math.round((camCount * 1000) / (now - fpsT));
-    camCount = 0;
+    diag.camFps = presented && presentedAt ? Math.round(((presented - presentedAt) * 1000) / (now - fpsT)) : Math.round((camCount * 1000) / (now - fpsT));
+    presentedAt = presented; camCount = 0;
     $("fpsChip").textContent = `${diag.outFps} kl./s` + (diag.camFps && diag.camFps < diag.outFps + 3 && diag.camFps < 24 ? ` (kamera daje ${diag.camFps})` : "") + (autoEco && !ui.eco.checked ? " · oszczędny (auto)" : "") + (liveMode ? " · płynny obraz" : "");
     $("fpsChip").title = Object.entries(perf).map(([k, v]) => `${k}: ${v.toFixed(1)} ms`).join("\n");
     fpsCount = 0; fpsT = now;
@@ -1236,17 +1241,19 @@ for (let i = 0; ; i++) {   // przy chwilowym błędzie sieci próbujemy jeszcze 
 }
 (() => {   // własny zakres nazw – nie koliduje z nazwami w bibliotece
 const { FaceLandmarker, HandLandmarker, ImageSegmenter, FilesetResolver } = module.exports;
-let files = null, face = null, hands = null, person = null, lastTs = 0, segCan = null, segCtx = null;
+let files = null, face = null, hands = null, person = null, lastTs = 0, segCan = null, segCtx = null, cpuOnly = false;
 const ts = () => (lastTs = Math.max(performance.now(), lastTs + 0.01));
 async function make(Task, opts) {
-  try { return await Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate: "GPU" } }); }
-  catch (e) { return await Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate: "CPU" } }); }
+  const mk = (delegate) => Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate } });
+  if (cpuOnly) return mk("CPU");
+  try { return await mk("GPU"); } catch (e) { return mk("CPU"); }
 }
 const TASKS = { hands: () => HandLandmarker, person: () => ImageSegmenter };
 self.onmessage = async (e) => {
   const m = e.data;
   if (m.type === "init") {
     try {
+      cpuOnly = !!m.cpu;
       files = await FilesetResolver.forVisionTasks(m.wasm);
       if (m.opts) face = await make(FaceLandmarker, m.opts);
       self.postMessage({ type: "ready" });
@@ -1321,27 +1328,30 @@ const PERSON_OPTS = {
 let vw = null, vwReady = false, vwBusy = false, vwSentAt = 0, wantFrame = false;
 let vwModels = {}, vwApi = null;
 let liveMode = false, pendingNewFace = false, lastWorkerMs = 0, camCount = 0;
-function spawnVisionWorker(faceOpts, onResult) {
+function spawnVisionWorker(faceOpts, onResult, cpu = cpuOnly()) {
   return new Promise((resolve) => {
     let w;
     try { w = new Worker(URL.createObjectURL(new Blob([VISION_WORKER_SRC], { type: "text/javascript" }))); }
-    catch { resolve(null); return; }
+    catch (e) { diag.workerErr = "nie można utworzyć wątku: " + e.message; resolve(null); return; }
     const api = { w, models: {}, waiters: {}, dead: false,
       load(what, opts) { return new Promise((r) => { api.waiters[what] = r; w.postMessage({ type: "load", what, opts }); }); } };
-    const fail = (msg) => { console.warn("Wątek modeli:", msg); api.dead = true; w.terminate(); resolve(null); };
+    const fail = (msg) => { msg = String(msg || "błąd ładowania wątku"); console.warn("Wątek modeli:", msg); diag.workerErr = msg; api.dead = true; w.terminate(); resolve(null); };
     w.onerror = (e) => fail(e.message);
+    const timer = setTimeout(() => fail("wątek nie odpowiedział w 60 s"), 60000);
     w.onmessage = (e) => {
       const m = e.data;
-      if (m.type === "ready") resolve(api);
+      if (m.type === "ready") { clearTimeout(timer); resolve(api); }
       else if (m.type === "error") fail(m.message);
       else if (m.type === "loaded") { api.models[m.what] = m.ok; api.waiters[m.what]?.(m.ok); }
       else if (m.type === "result") onResult(m);
     };
-    w.postMessage({ type: "init", wasm: WASM_URL, opts: faceOpts });
+    w.postMessage({ type: "init", wasm: WASM_URL, opts: faceOpts, cpu });
   });
 }
 async function startVisionWorker() {
   vwApi = await spawnVisionWorker(FACE_OPTS, onVisionResult);
+  // Druga próba – tylko na procesorze (gdy karta graficzna w wątku zawiodła).
+  if (!vwApi && !cpuOnly()) vwApi = await spawnVisionWorker(FACE_OPTS, onVisionResult, true);
   if (!vwApi) return false;
   vw = vwApi.w; vwModels = vwApi.models; vwReady = true;
   return true;
@@ -1383,7 +1393,7 @@ function sendFrame() {
   let handsNow = false;
   if (ui.cover.checked && needFace && frameNo - lastRun.hands >= (handW ? 2 : 3) * mult) {
     // Wolny model dłoni nie może zająć całego procesora – odstęp rośnie razem z jego czasem.
-    if (handW) { if (!handBusy && performance.now() - handSentAt > Math.max(60, (perf.hands > 100 ? 8 : 3) * (perf.hands || 0)) * mult) { lastRun.hands = frameNo; sendHands(); } }
+    if (handW) { if (!handBusy && performance.now() - handSentAt > Math.max(60, (perf.hands > 100 ? 8 : cpuOnly() ? 5 : 3) * (perf.hands || 0)) * mult) { lastRun.hands = frameNo; sendHands(); } }
     else if (vwModels.hands) { lastRun.hands = frameNo; handsNow = true; }
   }
   const sentAt = vwSentAt;
@@ -1445,8 +1455,10 @@ function tick() {
   if (vwReady) { wantFrame = true; sendFrame(); if (liveMode) renderLive(); }
   else processFrame();
 }
-function onVideoFrame() {
+let presented = 0, presentedAt = 0;
+function onVideoFrame(_now, meta) {
   if (useRaf) return;
+  if (meta?.presentedFrames) presented = meta.presentedFrames;
   tick();
   video.requestVideoFrameCallback(onVideoFrame);
 }
@@ -1462,6 +1474,7 @@ function startLoop() {
         if (vwReady && vwBusy && performance.now() - vwSentAt > 15000) {
           // Wątek modeli przestał odpowiadać – przechodzimy na modele w głównym wątku.
           console.warn("Wątek modeli nie odpowiada – przełączam na główny wątek.");
+          diag.workerErr = "wątek przestał odpowiadać";
           vw.terminate(); vw = null; vwReady = false; vwBusy = false; liveMode = false;
           handW?.w.terminate(); handW = null;
           loadMainModels();
@@ -1473,7 +1486,10 @@ function startLoop() {
 
 // ---------- diagnostyka ----------
 // Sama sprawdza najczęstsze przyczyny zacinania i mówi, co zrobić.
-const diag = { outFps: 0, camFps: 0, gpu: "?", softGpu: false, hiddenCount: 0 };
+const diag = { outFps: 0, camFps: 0, gpu: "?", softGpu: false, hiddenCount: 0, workerErr: "", hairErr: "" };
+// Bez prawdziwej karty graficznej „grafika” jest udawana na procesorze i modele liczą się na niej wolniej
+// niż bezpośrednio na procesorze – wtedy używamy od razu procesora.
+function cpuOnly() { return diag.softGpu; }
 (function detectGpu() {
   try {
     const gl = document.createElement("canvas").getContext("webgl2") || document.createElement("canvas").getContext("webgl");
@@ -1486,9 +1502,13 @@ const diag = { outFps: 0, camFps: 0, gpu: "?", softGpu: false, hiddenCount: 0 };
 document.addEventListener("visibilitychange", () => { if (document.hidden) diag.hiddenCount++; });
 function diagProblems() {
   const p = [];
-  if (diag.softGpu) p.push("Przeglądarka NIE używa karty graficznej – modele liczą się na procesorze, bardzo wolno. Włącz: Ustawienia przeglądarki → System → „Używaj akceleracji grafiki, jeśli jest dostępna”, potem uruchom przeglądarkę ponownie.");
+  if (/basic render|basic display/i.test(diag.gpu)) p.push("Windows nie ma sterownika karty graficznej („Microsoft Basic Render Driver” to sterownik zastępczy) – cała grafika liczy się na procesorze. Naprawa: prawy przycisk na Start → Menedżer urządzeń → Karty graficzne. Jeśli widzisz „Podstawowa karta graficzna firmy Microsoft”, zainstaluj sterownik: Ustawienia → Windows Update → Opcje zaawansowane → Aktualizacje opcjonalne, albo pobierz go ze strony producenta (NVIDIA, AMD, Intel albo producenta laptopa). Potem uruchom komputer ponownie.");
+  else if (diag.softGpu) p.push("Przeglądarka NIE używa karty graficznej – modele liczą się na procesorze, bardzo wolno. Włącz: Ustawienia przeglądarki → System → „Używaj akceleracji grafiki, jeśli jest dostępna”, potem uruchom przeglądarkę ponownie.");
+  if (!vwReady && diag.workerErr) p.push("Osobny wątek modeli nie wystartował, więc wszystko liczy się w jednym wątku (wolniej). Powód: " + diag.workerErr);
+  if (mainSkipped.length) p.push(`Żeby obraz się nie zacinał, wyłączyłem automatycznie: ${mainSkipped.join(", ")} – na tym komputerze liczą się za wolno.`);
   const camSet = stream?.getVideoTracks()[0]?.getSettings();
-  if (diag.camFps && diag.camFps < 24) p.push(`Sama kamerka daje tylko ${diag.camFps} kl./s – strona nie pokaże więcej, niż dostaje. Najczęstsze przyczyny: za ciemno (kamerka wydłuża naświetlanie – zapal światło przed sobą, włącz „Wymuś 30 kl./s”), „RightLight”/„kompensacja słabego oświetlenia” w programie kamerki (Logi Tune, G HUB) albo efekty kamery w Windows (Ustawienia → Bluetooth i urządzenia → Kamery → Twoja kamera → wyłącz efekty). Spróbuj też rozdzielczości 480p.`);
+  // Gdy sama strona jest przeciążona, nie zrzucamy winy na kamerkę.
+  if (diag.camFps && diag.camFps < 24 && (vwReady || perf.total < 30)) p.push(`Sama kamerka daje tylko ${diag.camFps} kl./s – strona nie pokaże więcej, niż dostaje. Najczęstsze przyczyny: za ciemno (kamerka wydłuża naświetlanie – zapal światło przed sobą, włącz „Wymuś 30 kl./s”), „RightLight”/„kompensacja słabego oświetlenia” w programie kamerki (Logi Tune, G HUB) albo efekty kamery w Windows (Ustawienia → Bluetooth i urządzenia → Kamery → Twoja kamera → wyłącz efekty). Spróbuj też rozdzielczości 480p.`);
   if (perf.face > 40) p.push(`Model twarzy liczy się ${Math.round(perf.face)} ms na klatkę – komputer jest za wolny na pełną jakość. Wybierz rozdzielczość 480p i wyłącz „Omijaj włosy”.`);
   if (diag.hiddenCount) p.push(`Okno przeglądarki było ${diag.hiddenCount}× zminimalizowane lub zasłonięte – przeglądarka wtedy wstrzymuje stronę. Nie minimalizuj okna przy streamie (może stać pod Streamlabs, ale nie zminimalizowane).`);
   if (camSet && camSet.height > 720 && perf.face > 20) p.push("Rozdzielczość 1080p obciąża komputer – wybierz 720p.");
@@ -1500,7 +1520,7 @@ function diagReport() {
     `Obraz: ${diag.outFps} kl./s, kamera: ${diag.camFps} kl./s (${s.width || "?"}×${s.height || "?"}, ustawione ${s.frameRate ? Math.round(s.frameRate) : "?"} kl./s)`,
     `Karta graficzna: ${diag.gpu}${diag.softGpu ? " (PROGRAMOWA!)" : ""}`,
     `Kamerka: ${fpsInfo}, wymuś 30 kl./s: ${ui.fps30.checked ? "tak" : "nie"}`,
-    `Tryb: ${vwReady ? "wątek modeli" : "główny wątek"}${handW ? " + wątek dłoni" : ""}${hairWorkerReady ? " + wątek włosów" : ""}${liveMode ? ", płynny obraz" : ""}${autoEco || ui.eco.checked ? ", oszczędny" : ""}`,
+    `Tryb: ${vwReady ? "wątek modeli" : "główny wątek" + (diag.workerErr ? ` (błąd wątku: ${diag.workerErr})` : "")}${cpuOnly() ? ", modele na procesorze" : ""}${diag.hairErr ? ` (błąd wątku włosów: ${diag.hairErr})` : ""}${mainSkipped.length ? ", pominięte: " + mainSkipped.join("/") : ""}${handW ? " + wątek dłoni" : ""}${hairWorkerReady ? " + wątek włosów" : ""}${liveMode ? ", płynny obraz" : ""}${autoEco || ui.eco.checked ? ", oszczędny" : ""}`,
     "Czasy: " + Object.entries(perf).map(([k, v]) => `${k} ${v.toFixed(1)} ms`).join(", "),
     `Przeglądarka: ${navigator.userAgent}`,
   ].join("\n");
@@ -1595,8 +1615,9 @@ function showLoading() {
 async function createTask(Task, name, opts) {
   loading.add(name); showLoading();
   try {
-    try { return await Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate: "GPU" } }); }
-    catch { return await Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate: "CPU" } }); }
+    const mk = (delegate) => Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate } });
+    if (cpuOnly()) return await mk("CPU");
+    try { return await mk("GPU"); } catch { return await mk("CPU"); }
   } catch (e) { console.warn("Nie wczytano modelu:", name, e); return null; }
   finally { loading.delete(name); showLoading(); }
 }
