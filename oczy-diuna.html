@@ -162,6 +162,8 @@
           <option value="1080">1080p (najostrzej)</option>
         </select>
       </div>
+      <label class="toggle"><span>Wymuś 30 kl./s<small>krótsze naświetlanie – kamerka nie zwalnia w półmroku (obraz może być ciemniejszy)</small></span> <input id="fps30" type="checkbox" checked></label>
+      <p class="note" id="fpsNote"></p>
       <label class="toggle">Odbicie lustrzane <input id="mirror" type="checkbox" checked></label>
     </section>
 
@@ -262,7 +264,7 @@ const [customC, cuc] = canvas();
 
 // ---------- ustawienia (zapamiętywane w przeglądarce) ----------
 const ui = {};
-const SETTINGS = ["effect", "strength", "color", "iris", "glow", "smooth", "cover", "hair", "eco", "mirror", "res"];
+const SETTINGS = ["effect", "strength", "color", "iris", "glow", "smooth", "cover", "hair", "eco", "mirror", "res", "fps30"];
 for (const id of SETTINGS) ui[id] = $(id);
 let bgMode = "none";
 const STORE = "oczy-ibadu-v2";
@@ -1212,7 +1214,7 @@ function finishFrame(t0, now, w, h, newFace, workerMs, lagMs = 0) {
     diag.outFps = Math.round((fpsCount * 1000) / (now - fpsT));
     diag.camFps = Math.round((camCount * 1000) / (now - fpsT));
     camCount = 0;
-    $("fpsChip").textContent = `${diag.outFps} kl./s` + (autoEco && !ui.eco.checked ? " · oszczędny (auto)" : "") + (liveMode ? " · płynny obraz" : "");
+    $("fpsChip").textContent = `${diag.outFps} kl./s` + (diag.camFps && diag.camFps < diag.outFps + 3 && diag.camFps < 24 ? ` (kamera daje ${diag.camFps})` : "") + (autoEco && !ui.eco.checked ? " · oszczędny (auto)" : "") + (liveMode ? " · płynny obraz" : "");
     $("fpsChip").title = Object.entries(perf).map(([k, v]) => `${k}: ${v.toFixed(1)} ms`).join("\n");
     fpsCount = 0; fpsT = now;
     updateDiag();
@@ -1397,8 +1399,8 @@ function onVisionResult(m) {
   perf.latency = perf.latency ? perf.latency * 0.9 + latency * 0.1 : latency;
   // Gdy modele są wolne, nie czekamy z obrazem: pokazujemy każdą klatkę z kamery od razu,
   // a oczy przesuwamy o przewidziany ruch głowy („płynny obraz”).
-  if (!liveMode && perf.latency > 50) liveMode = true;
-  else if (liveMode && perf.latency < 32) liveMode = false;
+  if (!liveMode && perf.latency > 40) liveMode = true;
+  else if (liveMode && perf.latency < 28) liveMode = false;
   if (b.width !== w || b.height !== h) { b.close(); if (wantFrame) sendFrame(); return; }   // zmieniono kamerę
   lastProcessed = now;
   let workerMs = 0;
@@ -1486,7 +1488,7 @@ function diagProblems() {
   const p = [];
   if (diag.softGpu) p.push("Przeglądarka NIE używa karty graficznej – modele liczą się na procesorze, bardzo wolno. Włącz: Ustawienia przeglądarki → System → „Używaj akceleracji grafiki, jeśli jest dostępna”, potem uruchom przeglądarkę ponownie.");
   const camSet = stream?.getVideoTracks()[0]?.getSettings();
-  if (diag.camFps && diag.camFps < 20) p.push(`Kamera daje tylko ${diag.camFps} kl./s – to zwykle przez słabe światło (kamerka wydłuża naświetlanie). Zapal światło przed sobą.`);
+  if (diag.camFps && diag.camFps < 24) p.push(`Sama kamerka daje tylko ${diag.camFps} kl./s – strona nie pokaże więcej, niż dostaje. Najczęstsze przyczyny: za ciemno (kamerka wydłuża naświetlanie – zapal światło przed sobą, włącz „Wymuś 30 kl./s”), „RightLight”/„kompensacja słabego oświetlenia” w programie kamerki (Logi Tune, G HUB) albo efekty kamery w Windows (Ustawienia → Bluetooth i urządzenia → Kamery → Twoja kamera → wyłącz efekty). Spróbuj też rozdzielczości 480p.`);
   if (perf.face > 40) p.push(`Model twarzy liczy się ${Math.round(perf.face)} ms na klatkę – komputer jest za wolny na pełną jakość. Wybierz rozdzielczość 480p i wyłącz „Omijaj włosy”.`);
   if (diag.hiddenCount) p.push(`Okno przeglądarki było ${diag.hiddenCount}× zminimalizowane lub zasłonięte – przeglądarka wtedy wstrzymuje stronę. Nie minimalizuj okna przy streamie (może stać pod Streamlabs, ale nie zminimalizowane).`);
   if (camSet && camSet.height > 720 && perf.face > 20) p.push("Rozdzielczość 1080p obciąża komputer – wybierz 720p.");
@@ -1497,6 +1499,7 @@ function diagReport() {
   return [
     `Obraz: ${diag.outFps} kl./s, kamera: ${diag.camFps} kl./s (${s.width || "?"}×${s.height || "?"}, ustawione ${s.frameRate ? Math.round(s.frameRate) : "?"} kl./s)`,
     `Karta graficzna: ${diag.gpu}${diag.softGpu ? " (PROGRAMOWA!)" : ""}`,
+    `Kamerka: ${fpsInfo}, wymuś 30 kl./s: ${ui.fps30.checked ? "tak" : "nie"}`,
     `Tryb: ${vwReady ? "wątek modeli" : "główny wątek"}${handW ? " + wątek dłoni" : ""}${hairWorkerReady ? " + wątek włosów" : ""}${liveMode ? ", płynny obraz" : ""}${autoEco || ui.eco.checked ? ", oszczędny" : ""}`,
     "Czasy: " + Object.entries(perf).map(([k, v]) => `${k} ${v.toFixed(1)} ms`).join(", "),
     `Przeglądarka: ${navigator.userAgent}`,
@@ -1532,9 +1535,16 @@ async function listCameras(selectedId) {
 async function startCamera(deviceId) {
   if (stream) stream.getTracks().forEach((t) => t.stop());
   const hRes = +ui.res.value, wRes = Math.round((hRes * 16) / 9);
-  const vc = { width: { ideal: wRes }, height: { ideal: hRes }, frameRate: { ideal: 30 } };
+  const vc = { width: { ideal: wRes }, height: { ideal: hRes }, frameRate: { ideal: 30, min: 24 } };
   if (deviceId) vc.deviceId = { exact: deviceId };
-  stream = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false });
+  // Najpierw prosimy o tryb kamerki z co najmniej 24 kl./s (wiele kamerek domyślnie daje w 720p tylko 10–15 kl./s).
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false }); }
+  catch (e) {
+    if (e.name !== "OverconstrainedError" && e.name !== "ConstraintNotSatisfiedError") throw e;
+    vc.frameRate = { ideal: 30 };
+    stream = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false });
+  }
+  await applyFpsMode();
   video.srcObject = stream;
   await video.play();
   const w = video.videoWidth, h = video.videoHeight;
@@ -1545,6 +1555,33 @@ async function startCamera(deviceId) {
   lastVideoTime = -1; rawFace = null; hair = null; roi = null; personReady = false; personMask = null; bgBuilt = "";
   resetSmoothing();
   await listCameras(stream.getVideoTracks()[0].getSettings().deviceId);
+}
+
+// Kamerka w półmroku sama wydłuża naświetlanie i spada do ~15 kl./s. Ustawiamy krótkie naświetlanie
+// (o ile kamerka pozwala na to przeglądarce), żeby zawsze dawała pełne 30 kl./s.
+let fpsInfo = "";
+async function applyFpsMode() {
+  const track = stream?.getVideoTracks()[0];
+  if (!track) return;
+  const caps = track.getCapabilities?.() || {};
+  const note = $("fpsNote");
+  const maxFps = caps.frameRate?.max ? Math.round(caps.frameRate.max) : null;
+  fpsInfo = `kamera: maks. ${maxFps ?? "?"} kl./s, naświetlanie: ${caps.exposureMode ? caps.exposureMode.join("/") : "brak kontroli"}`;
+  if (!caps.exposureMode?.includes("manual") || !caps.exposureTime) {
+    note.textContent = ui.fps30.checked ? "Twoja kamerka nie pozwala przeglądarce zmienić naświetlania. Jeśli ma mało klatek – zapal światło przed sobą albo wyłącz „RightLight”/„kompensację słabego oświetlenia” w programie kamerki." : "";
+    return;
+  }
+  try {
+    if (ui.fps30.checked) {
+      // exposureTime jest w jednostkach 100 µs: 300 = 30 ms, czyli tyle, ile trwa jedna klatka przy 30 kl./s.
+      const t = Math.max(caps.exposureTime.min, Math.min(caps.exposureTime.max, 300));
+      await track.applyConstraints({ advanced: [{ exposureMode: "manual", exposureTime: t }] });
+      note.textContent = "Naświetlanie ustawione na 30 kl./s. Za ciemno? Dodaj światła albo wyłącz tę opcję.";
+    } else {
+      await track.applyConstraints({ advanced: [{ exposureMode: caps.exposureMode.includes("continuous") ? "continuous" : caps.exposureMode[0] }] });
+      note.textContent = "";
+    }
+  } catch (e) { console.warn("Naświetlanie:", e); note.textContent = "Nie udało się zmienić naświetlania tej kamerki."; }
 }
 
 // ---------- modele ----------
@@ -1659,6 +1696,7 @@ function bindUI() {
   drawThumbs();
   for (const id of SETTINGS) ui[id].addEventListener("input", () => { updateOutputs(); saveSettings(); });
   for (const id of ["cover", "hair"]) ui[id].addEventListener("change", ensureOptionalModels);
+  ui.fps30.addEventListener("change", () => { saveSettings(); applyFpsMode(); });
   ui.res.addEventListener("change", () => startCamera($("camera").value).catch(() => setStatus("Kamera nie obsługuje tej rozdzielczości.", false)));
   $("camera").addEventListener("change", (e) => startCamera(e.target.value).catch((err) => { console.error(err); setStatus("Nie można włączyć tej kamery.", false); }));
   $("swatches").addEventListener("click", (e) => {
