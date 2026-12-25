@@ -162,7 +162,8 @@
           <option value="1080">1080p (najostrzej)</option>
         </select>
       </div>
-      <label class="toggle"><span>Wymuś 30 kl./s<small>krótsze naświetlanie – kamerka nie zwalnia w półmroku (obraz może być ciemniejszy)</small></span> <input id="fps30" type="checkbox" checked></label>
+      <label class="toggle"><span>60 kl./s<small>jeśli kamerka to umie (większość kamerek ma maks. 30)</small></span> <input id="fps60" type="checkbox" checked></label>
+      <label class="toggle"><span>Krótkie naświetlanie<small>kamerka nie zwalnia w półmroku (obraz może być ciemniejszy)</small></span> <input id="fps30" type="checkbox" checked></label>
       <p class="note" id="fpsNote"></p>
       <label class="toggle">Odbicie lustrzane <input id="mirror" type="checkbox" checked></label>
     </section>
@@ -264,7 +265,7 @@ const [customC, cuc] = canvas();
 
 // ---------- ustawienia (zapamiętywane w przeglądarce) ----------
 const ui = {};
-const SETTINGS = ["effect", "strength", "color", "iris", "glow", "smooth", "cover", "hair", "eco", "mirror", "res", "fps30"];
+const SETTINGS = ["effect", "strength", "color", "iris", "glow", "smooth", "cover", "hair", "eco", "mirror", "res", "fps30", "fps60"];
 for (const id of SETTINGS) ui[id] = $(id);
 let bgMode = "none";
 const STORE = "oczy-ibadu-v2";
@@ -1269,7 +1270,7 @@ self.onmessage = async (e) => {
     return;
   }
   if (m.type !== "frame") return;
-  const b = m.bitmap, res = { type: "result", id: m.id, bitmap: b, times: {} }, transfer = [b];
+  const b = m.bitmap, res = { type: "result", small: m.small, fw: m.fw, fh: m.fh, bitmap: b, times: {} }, transfer = [b];
   let t = performance.now();
   if (face) try {
     const r = face.detectForVideo(b, ts());
@@ -1369,10 +1370,19 @@ async function startHandWorker() {
   api?.w.terminate();
   return vwReady ? loadInWorker(vwApi, "hands", "dłonie", HAND_OPTS) : false;   // zapasowo: w wątku twarzy
 }
+// Kopia klatki dla modeli. Gdy nie rysujemy zwróconej klatki (płynny obraz), wysyłamy mniejszą:
+// modele i tak zmniejszają obraz do 128–256 px, a mniejsza kopia to szybsze kopiowanie i krótsze opóźnienie.
+function smallFrames() { return cpuOnly() || liveMode; }
+function frameBitmap(small) {
+  const w = video.videoWidth, h = video.videoHeight;
+  if (!small || w <= 860) return createImageBitmap(video);
+  const k = 854 / w;
+  return createImageBitmap(video, { resizeWidth: 854, resizeHeight: Math.round(h * k), resizeQuality: "low" });
+}
 function sendHands() {
   if (!handW || handBusy || !out.width) return;
   handBusy = true; handSentAt = performance.now();
-  createImageBitmap(video).then((bitmap) => handW.w.postMessage({ type: "frame", bitmap, hands: true }, [bitmap]))
+  frameBitmap(true).then((bitmap) => handW.w.postMessage({ type: "frame", bitmap, hands: true }, [bitmap]))
     .catch(() => { handBusy = false; });
 }
 function onHandResult(m) {
@@ -1396,9 +1406,9 @@ function sendFrame() {
     if (handW) { if (!handBusy && performance.now() - handSentAt > Math.max(60, (perf.hands > 100 ? 8 : cpuOnly() ? 5 : 3) * (perf.hands || 0)) * mult) { lastRun.hands = frameNo; sendHands(); } }
     else if (vwModels.hands) { lastRun.hands = frameNo; handsNow = true; }
   }
-  const sentAt = vwSentAt;
-  createImageBitmap(video).then((bitmap) => {
-    vw.postMessage({ type: "frame", sentAt, bitmap, hands: handsNow, person, segW: segC.width, segH: segC.height }, [bitmap]);
+  const sentAt = vwSentAt, small = smallFrames(), fw = video.videoWidth, fh = video.videoHeight;
+  frameBitmap(small).then((bitmap) => {
+    vw.postMessage({ type: "frame", sentAt, small, fw, fh, bitmap, hands: handsNow, person, segW: segC.width, segH: segC.height }, [bitmap]);
   }).catch(() => { vwBusy = false; });
 }
 function onVisionResult(m) {
@@ -1409,9 +1419,10 @@ function onVisionResult(m) {
   perf.latency = perf.latency ? perf.latency * 0.9 + latency * 0.1 : latency;
   // Gdy modele są wolne, nie czekamy z obrazem: pokazujemy każdą klatkę z kamery od razu,
   // a oczy przesuwamy o przewidziany ruch głowy („płynny obraz”).
-  if (!liveMode && perf.latency > 40) liveMode = true;
-  else if (liveMode && perf.latency < 28) liveMode = false;
-  if (b.width !== w || b.height !== h) { b.close(); if (wantFrame) sendFrame(); return; }   // zmieniono kamerę
+  // Bez karty graficznej zawsze płynny obraz (modele i tak nie nadążą za 30 kl./s).
+  if (!liveMode && (perf.latency > 40 || cpuOnly())) liveMode = true;
+  else if (liveMode && perf.latency < 28 && !cpuOnly()) liveMode = false;
+  if (m.fw !== w || m.fh !== h) { b.close(); if (wantFrame) sendFrame(); return; }   // zmieniono kamerę
   lastProcessed = now;
   let workerMs = 0;
   for (const [k, v] of Object.entries(m.times)) { perf[k] = perf[k] ? perf[k] * 0.9 + v * 0.1 : v; workerMs += v; }
@@ -1425,7 +1436,7 @@ function onVisionResult(m) {
   }
   if (m.hands) { hands = m.hands.map((hl) => hl.map((p) => [p[0] * w, p[1] * h])); handsSeen = now; }
   if (m.person) timed("personMask", () => applyPersonMask(m.person, m.pw, m.ph));
-  if (liveMode) {
+  if (liveMode || m.small) {
     if (newFace) pendingNewFace = true;
     b.close();
   } else {
@@ -1519,7 +1530,7 @@ function diagReport() {
   return [
     `Obraz: ${diag.outFps} kl./s, kamera: ${diag.camFps} kl./s (${s.width || "?"}×${s.height || "?"}, ustawione ${s.frameRate ? Math.round(s.frameRate) : "?"} kl./s)`,
     `Karta graficzna: ${diag.gpu}${diag.softGpu ? " (PROGRAMOWA!)" : ""}`,
-    `Kamerka: ${fpsInfo}, wymuś 30 kl./s: ${ui.fps30.checked ? "tak" : "nie"}`,
+    `Kamerka: ${fpsInfo}, krótkie naświetlanie: ${ui.fps30.checked ? "tak" : "nie"}, 60 kl./s: ${ui.fps60.checked ? "tak" : "nie"}`,
     `Tryb: ${vwReady ? "wątek modeli" : "główny wątek" + (diag.workerErr ? ` (błąd wątku: ${diag.workerErr})` : "")}${cpuOnly() ? ", modele na procesorze" : ""}${diag.hairErr ? ` (błąd wątku włosów: ${diag.hairErr})` : ""}${mainSkipped.length ? ", pominięte: " + mainSkipped.join("/") : ""}${handW ? " + wątek dłoni" : ""}${hairWorkerReady ? " + wątek włosów" : ""}${liveMode ? ", płynny obraz" : ""}${autoEco || ui.eco.checked ? ", oszczędny" : ""}`,
     "Czasy: " + Object.entries(perf).map(([k, v]) => `${k} ${v.toFixed(1)} ms`).join(", "),
     `Przeglądarka: ${navigator.userAgent}`,
@@ -1555,13 +1566,13 @@ async function listCameras(selectedId) {
 async function startCamera(deviceId) {
   if (stream) stream.getTracks().forEach((t) => t.stop());
   const hRes = +ui.res.value, wRes = Math.round((hRes * 16) / 9);
-  const vc = { width: { ideal: wRes }, height: { ideal: hRes }, frameRate: { ideal: 30, min: 24 } };
+  const vc = { width: { ideal: wRes }, height: { ideal: hRes }, frameRate: { ideal: ui.fps60.checked ? 60 : 30, min: 24 } };
   if (deviceId) vc.deviceId = { exact: deviceId };
   // Najpierw prosimy o tryb kamerki z co najmniej 24 kl./s (wiele kamerek domyślnie daje w 720p tylko 10–15 kl./s).
   try { stream = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false }); }
   catch (e) {
     if (e.name !== "OverconstrainedError" && e.name !== "ConstraintNotSatisfiedError") throw e;
-    vc.frameRate = { ideal: 30 };
+    vc.frameRate = { ideal: ui.fps60.checked ? 60 : 30 };
     stream = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false });
   }
   await applyFpsMode();
@@ -1586,22 +1597,27 @@ async function applyFpsMode() {
   const caps = track.getCapabilities?.() || {};
   const note = $("fpsNote");
   const maxFps = caps.frameRate?.max ? Math.round(caps.frameRate.max) : null;
-  fpsInfo = `kamera: maks. ${maxFps ?? "?"} kl./s, naświetlanie: ${caps.exposureMode ? caps.exposureMode.join("/") : "brak kontroli"}`;
+  const setFps = track.getSettings().frameRate;
+  fpsInfo = `kamera: maks. ${maxFps ?? "?"} kl./s, ustawione ${setFps ? Math.round(setFps) : "?"}, naświetlanie: ${caps.exposureMode ? caps.exposureMode.join("/") : "brak kontroli"}`;
+  const capNote = maxFps && maxFps <= 31 && ui.fps60.checked
+    ? `Twoja kamerka umie maksymalnie ${maxFps} kl./s – więcej prawdziwych klatek się z niej nie da wyciągnąć (do 60 kl./s potrzebna jest kamerka 60 kl./s). `
+    : "";
   if (!caps.exposureMode?.includes("manual") || !caps.exposureTime) {
-    note.textContent = ui.fps30.checked ? "Twoja kamerka nie pozwala przeglądarce zmienić naświetlania. Jeśli ma mało klatek – zapal światło przed sobą albo wyłącz „RightLight”/„kompensację słabego oświetlenia” w programie kamerki." : "";
+    note.textContent = capNote + (ui.fps30.checked ? "Kamerka nie pozwala przeglądarce zmienić naświetlania – jeśli ma mało klatek, zapal światło przed sobą." : "");
     return;
   }
   try {
     if (ui.fps30.checked) {
-      // exposureTime jest w jednostkach 100 µs: 300 = 30 ms, czyli tyle, ile trwa jedna klatka przy 30 kl./s.
-      const t = Math.max(caps.exposureTime.min, Math.min(caps.exposureTime.max, 300));
+      // exposureTime jest w jednostkach 100 µs (10000 = 1 s); naświetlanie musi być krótsze niż jedna klatka.
+      const target = Math.max(30, Math.min(60, setFps || 30));
+      const t = Math.max(caps.exposureTime.min, Math.min(caps.exposureTime.max, Math.round(9000 / target)));
       await track.applyConstraints({ advanced: [{ exposureMode: "manual", exposureTime: t }] });
-      note.textContent = "Naświetlanie ustawione na 30 kl./s. Za ciemno? Dodaj światła albo wyłącz tę opcję.";
+      note.textContent = capNote + `Naświetlanie ustawione pod ${Math.round(target)} kl./s. Za ciemno? Dodaj światła albo wyłącz „Krótkie naświetlanie”.`;
     } else {
       await track.applyConstraints({ advanced: [{ exposureMode: caps.exposureMode.includes("continuous") ? "continuous" : caps.exposureMode[0] }] });
-      note.textContent = "";
+      note.textContent = capNote;
     }
-  } catch (e) { console.warn("Naświetlanie:", e); note.textContent = "Nie udało się zmienić naświetlania tej kamerki."; }
+  } catch (e) { console.warn("Naświetlanie:", e); note.textContent = capNote + "Nie udało się zmienić naświetlania tej kamerki."; }
 }
 
 // ---------- modele ----------
@@ -1718,6 +1734,7 @@ function bindUI() {
   for (const id of SETTINGS) ui[id].addEventListener("input", () => { updateOutputs(); saveSettings(); });
   for (const id of ["cover", "hair"]) ui[id].addEventListener("change", ensureOptionalModels);
   ui.fps30.addEventListener("change", () => { saveSettings(); applyFpsMode(); });
+  ui.fps60.addEventListener("change", () => { saveSettings(); startCamera($("camera").value).catch(() => startCamera()); });
   ui.res.addEventListener("change", () => startCamera($("camera").value).catch(() => setStatus("Kamera nie obsługuje tej rozdzielczości.", false)));
   $("camera").addEventListener("change", (e) => startCamera(e.target.value).catch((err) => { console.error(err); setStatus("Nie można włączyć tej kamery.", false); }));
   $("swatches").addEventListener("click", (e) => {
