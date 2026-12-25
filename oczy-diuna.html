@@ -1,0 +1,2044 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oczy Ibadu – efekt kamery</title>
+<style>
+  :root {
+    --bg: #0c0a08; --panel: #15120f; --panel2: #1d1915; --line: #2c261f;
+    --text: #ece4d8; --muted: #9c917f; --sand: #d9a35b; --blue: #3d7bff; --blue2: #6fa8ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body.clean { cursor: none; }
+  #app { display: flex; height: 100%; }
+
+  /* ---------- obraz ---------- */
+  .stage { flex: 1; position: relative; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 120%, #2a1d10 0%, #000 60%); overflow: hidden; min-width: 0; }
+  canvas#out { max-width: 100%; max-height: 100%; display: block; }
+  .chips { position: absolute; top: 12px; left: 12px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
+  body.clean .chips { display: none; }
+  .chip { background: rgba(10, 8, 6, .72); border: 1px solid rgba(255,255,255,.08); backdrop-filter: blur(6px);
+    border-radius: 999px; padding: 5px 10px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .chip .dot { width: 8px; height: 8px; border-radius: 50%; background: #e0a43a; box-shadow: 0 0 8px currentColor; }
+  .chip.ok .dot { background: #4fd18b; }
+  .chip.hidden { display: none; }
+  .chip.warn { color: #ffd38a; border-color: rgba(255, 190, 90, .35); }
+  #diagText { white-space: pre-wrap; word-break: break-word; font-size: 11px; color: var(--muted); background: rgba(0,0,0,.3);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 8px 0; max-height: 180px; overflow: auto; }
+  #status { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; font-size: 17px; color: #cfd8ff; background: rgba(0,0,0,.55); }
+  #status.hidden { display: none; }
+  .spinner { width: 38px; height: 38px; border-radius: 50%; border: 3px solid rgba(111,168,255,.25); border-top-color: var(--blue2);
+    animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- panel ---------- */
+  aside { width: 330px; background: linear-gradient(180deg, #17130f, #110e0b); border-left: 1px solid var(--line);
+    overflow-y: auto; display: flex; flex-direction: column; }
+  aside.hidden, body.clean aside { display: none; }
+  header.brand { padding: 20px 20px 14px; border-bottom: 1px solid var(--line);
+    background: radial-gradient(ellipse at 20% 0%, rgba(61,123,255,.18), transparent 60%); }
+  .brand h1 { margin: 0; font-size: 20px; letter-spacing: 3px; text-transform: uppercase; font-weight: 700;
+    background: linear-gradient(90deg, var(--blue2), #b9d3ff 50%, var(--sand)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .brand p { margin: 6px 0 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+  section { padding: 14px 20px 16px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
+  section h2 { margin: 0; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--sand); font-weight: 600;
+    display: flex; justify-content: space-between; align-items: center; }
+  label.slider { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; font-size: 13px; color: #d6cdbf; }
+  label.slider input { grid-column: 1 / -1; }
+  label.slider output { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--blue); }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: #d6cdbf; cursor: pointer; }
+  .toggle small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .toggle input { appearance: none; width: 36px; height: 20px; border-radius: 999px; background: #3a332b; position: relative;
+    flex: none; cursor: pointer; transition: background .15s; }
+  .toggle input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+    background: #fff; transition: transform .15s; }
+  .toggle input:checked { background: var(--blue); }
+  .toggle input:checked::after { transform: translateX(16px); }
+  .swatches { display: flex; gap: 8px; align-items: center; }
+  .swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0;
+    box-shadow: inset 0 0 0 2px rgba(0,0,0,.35); }
+  .swatch.active { border-color: #fff; }
+  .swatches input[type=color] { width: 32px; height: 32px; border: 0; padding: 0; background: none; cursor: pointer; margin-left: auto; }
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .tile { position: relative; aspect-ratio: 16 / 10; border-radius: 8px; overflow: hidden; border: 2px solid transparent; cursor: pointer;
+    background: #221d18; padding: 0; color: var(--text); }
+  .tile canvas, .tile .icon { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .tile .icon { display: flex; align-items: center; justify-content: center; font-size: 20px; }
+  .tile span { position: absolute; left: 0; right: 0; bottom: 0; font-size: 11px; padding: 3px 4px; text-align: center;
+    background: linear-gradient(transparent, rgba(0,0,0,.75)); }
+  .tile.active { border-color: var(--blue2); box-shadow: 0 0 0 1px var(--blue2), 0 0 14px rgba(111,168,255,.35); }
+  select { width: 100%; background: #0f0d0b; color: var(--text); border: 1px solid #3a332b; border-radius: 8px; padding: 7px; font-size: 13px; }
+  .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #d6cdbf; }
+  .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  button.btn { background: #2a241d; color: var(--text); border: 1px solid #3a332b; border-radius: 8px; padding: 9px 10px;
+    font-size: 13px; cursor: pointer; }
+  button.btn:hover { background: #342c23; }
+  button.btn.primary { background: linear-gradient(180deg, #3f7dff, #2a5fe0); border-color: #3f7dff; color: #fff; grid-column: 1 / -1; }
+  button.btn.primary:hover { filter: brightness(1.1); }
+  details { font-size: 12px; color: var(--muted); line-height: 1.55; }
+  summary { cursor: pointer; color: #d6cdbf; font-size: 13px; }
+  details ol, details ul { padding-left: 18px; margin: 8px 0 0; }
+  kbd { background: #2a241d; border: 1px solid #3a332b; border-radius: 4px; padding: 0 5px; font-size: 11px; color: var(--text); }
+  .note { font-size: 11px; color: var(--muted); margin: 0; line-height: 1.45; }
+  /* zakładki */
+  nav.tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--line);
+    position: sticky; top: 0; z-index: 2; background: #15110d; }
+  nav.tabs button { background: transparent; border: 1px solid transparent; color: var(--muted); border-radius: 8px; padding: 7px 2px;
+    font-size: 12px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  nav.tabs button b { font-size: 16px; font-weight: 400; line-height: 1; }
+  nav.tabs button:hover { color: var(--text); background: #221d18; }
+  nav.tabs button.active { color: #fff; background: #2a241d; border-color: #3a332b; }
+  section.tabpage:not(.show) { display: none; }
+  .grow { flex: 1; }
+  footer.actions { position: sticky; bottom: 0; padding: 12px 16px; border-top: 1px solid var(--line); background: #120f0c;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  footer.actions .btn.primary { grid-column: auto; }
+  button.btn.rec { background: #3a1c1c; border-color: #6a2a2a; }
+  button.btn.rec.on { background: #c0392b; border-color: #e74c3c; color: #fff; }
+  .presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .preset { background: #221d18; border: 1px solid #3a332b; border-radius: 8px; padding: 7px 4px 6px; cursor: pointer; color: var(--text);
+    font-size: 11px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .preset:hover { background: #2c251e; }
+  .preset.active { border-color: var(--blue2); box-shadow: 0 0 0 1px var(--blue2); }
+  .preset i { width: 34px; height: 16px; border-radius: 50%; display: block;
+    background: radial-gradient(circle at 50% 50%, #05060c 0 18%, var(--c) 19% 46%, var(--s) 47% 100%); box-shadow: 0 0 var(--g) var(--c); }
+  .chip.warn { pointer-events: auto; cursor: pointer; }
+  .chip.rec { color: #fff; background: rgba(192, 57, 43, .85); border-color: #e74c3c; }
+  .chip.rec .dot { background: #fff; animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+  #hint { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); background: rgba(10,8,6,.8); border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px 16px; font-size: 14px; color: #e8dccb; text-align: center; max-width: 80%; pointer-events: none;
+    transition: opacity .4s; }
+  #hint.hidden { opacity: 0; }
+  body.clean #hint { display: none; }
+  @media (max-width: 800px) {
+    #app { flex-direction: column; }
+    aside { width: 100%; max-height: 50%; border-left: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="stage">
+    <video id="video" playsinline muted style="position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none"></video>
+    <canvas id="out"></canvas>
+    <div class="chips">
+      <div class="chip" id="faceChip"><span class="dot"></span><span id="faceText">Szukam twarzy…</span></div>
+      <div class="chip" id="fpsChip">– kl./s</div>
+      <div class="chip hidden" id="loadChip"></div>
+      <div class="chip hidden" id="compareChip">Podgląd bez efektów</div>
+      <div class="chip warn hidden" id="warnChip"></div>
+      <div class="chip rec hidden" id="recChip"><span class="dot"></span><span id="recText">REC</span></div>
+    </div>
+    <div id="hint" class="hidden"></div>
+    <div id="status"><div class="spinner"></div><div id="statusText">Ładowanie modelu twarzy…</div></div>
+  </div>
+
+  <aside id="panel">
+    <header class="brand">
+      <h1>Oczy Ibadu</h1>
+      <p>Niebieskie oczy jak u Fremenów i wirtualne tło, na żywo z kamerki. Obraz jest przetwarzany tylko na Twoim komputerze.</p>
+    </header>
+
+    <nav class="tabs" id="tabs">
+      <button data-tab="eyes" class="active"><b>👁</b>Oczy</button>
+      <button data-tab="bg"><b>🏜</b>Tło</button>
+      <button data-tab="set"><b>⚙</b>Ustawienia</button>
+      <button data-tab="help"><b>?</b>Pomoc</button>
+    </nav>
+
+    <section class="tabpage show" data-tab="eyes">
+      <h2>Styl</h2>
+      <div class="presets" id="presets">
+        <button class="preset" data-preset="fremen" style="--c:#1f5bff;--s:#0b1d55;--g:4px"><i></i>Fremen</button>
+        <button class="preset" data-preset="blask" style="--c:#4d86ff;--s:#0d2a7a;--g:10px"><i></i>Blask przyprawy</button>
+        <button class="preset" data-preset="subtelny" style="--c:#2a5fd0;--s:#d9d4cf;--g:0px"><i></i>Subtelny</button>
+        <button class="preset" data-preset="indygo" style="--c:#4a3cff;--s:#140f52;--g:5px"><i></i>Indygo</button>
+        <button class="preset" data-preset="lod" style="--c:#19c6dc;--s:#06414d;--g:8px"><i></i>Lodowy</button>
+        <button class="preset" data-preset="noc" style="--c:#1d3fa8;--s:#03081c;--g:2px"><i></i>Głęboka noc</button>
+      </div>
+    </section>
+    <section class="tabpage show" data-tab="eyes">
+      <h2>Efekt oczu</h2>
+      <label class="toggle">Efekt włączony <input id="effect" type="checkbox" checked></label>
+      <label class="slider">Siła efektu <output for="strength"></output><input id="strength" type="range" min="0" max="1" step="0.01" value="0.9"></label>
+      <div class="field">Kolor
+        <div class="swatches" id="swatches">
+          <button class="swatch" data-color="#1f5bff" style="background:#1f5bff" title="Ibad"></button>
+          <button class="swatch" data-color="#0a8dff" style="background:#0a8dff" title="Lazur"></button>
+          <button class="swatch" data-color="#3a2cff" style="background:#3a2cff" title="Indygo"></button>
+          <button class="swatch" data-color="#00b3c7" style="background:#00b3c7" title="Turkus"></button>
+          <input id="color" type="color" value="#1f5bff" title="Własny kolor">
+        </div>
+      </div>
+      <label class="slider">Jasność tęczówki <output for="iris"></output><input id="iris" type="range" min="0" max="1" step="0.01" value="0.65"></label>
+      <label class="slider">Poświata <output for="glow"></output><input id="glow" type="range" min="0" max="1" step="0.01" value="0.15"></label>
+    </section>
+
+    <section class="tabpage" data-tab="bg">
+      <h2>Tło (greenscreen)</h2>
+      <div class="tiles" id="tiles">
+        <button class="tile" data-bg="none"><div class="icon">🎥</div><span>Bez zmian</span></button>
+        <button class="tile" data-bg="blur"><canvas></canvas><span>Rozmycie</span></button>
+        <button class="tile" data-bg="office"><canvas></canvas><span>Biuro</span></button>
+        <button class="tile" data-bg="arrakis"><canvas></canvas><span>Arrakis</span></button>
+        <button class="tile" data-bg="green"><canvas></canvas><span>Zielone</span></button>
+        <button class="tile" data-bg="custom"><canvas></canvas><div class="icon" id="customIcon">＋</div><span>Własne</span></button>
+      </div>
+      <input id="customFile" type="file" accept="image/*" hidden>
+      <p class="note">„Zielone” to czysty zielony kolor – w Streamlabs/OBS dodaj filtr <b>Chroma Key</b>, a zostaniesz sama postać na tle gry.</p>
+    </section>
+
+    <section class="tabpage" data-tab="set">
+      <h2>Wykrywanie</h2>
+      <label class="slider">Wygładzanie ruchu <output for="smooth"></output><input id="smooth" type="range" min="0" max="1" step="0.01" value="0.5"></label>
+      <label class="toggle"><span>Wykrywaj zakrywanie oczu<small>dłonie i przedmioty przed okiem</small></span><input id="cover" type="checkbox" checked></label>
+      <label class="toggle"><span>Omijaj włosy<small>kosmyki na oczach zostają naturalne</small></span><input id="hair" type="checkbox" checked></label>
+      <label class="toggle"><span>Tryb oszczędny<small>dla słabszych komputerów</small></span><input id="eco" type="checkbox"></label>
+    </section>
+
+    <section class="tabpage" data-tab="set">
+      <h2>Kamera</h2>
+      <div class="field">Urządzenie <select id="camera"></select></div>
+      <div class="field">Rozdzielczość
+        <select id="res">
+          <option value="480">480p (najszybciej)</option>
+          <option value="720" selected>720p (zalecane)</option>
+          <option value="1080">1080p (najostrzej)</option>
+        </select>
+      </div>
+      <label class="toggle"><span>60 kl./s<small>jeśli kamerka to umie (większość kamerek ma maks. 30)</small></span> <input id="fps60" type="checkbox" checked></label>
+      <label class="toggle"><span>Krótkie naświetlanie<small>kamerka nie zwalnia w półmroku (obraz może być ciemniejszy)</small></span> <input id="fps30" type="checkbox" checked></label>
+      <p class="note" id="fpsNote"></p>
+      <label class="toggle">Odbicie lustrzane <input id="mirror" type="checkbox" checked></label>
+    </section>
+
+    <section class="tabpage" data-tab="help">
+      <h2>Skróty klawiszowe</h2>
+      <p class="note"><kbd>H</kbd> panel, <kbd>S</kbd> tryb streamu (bez napisów i kursora), <kbd>F</kbd> pełny ekran,
+        <kbd>E</kbd> efekt wł./wył., przytrzymaj <kbd>B</kbd> – porównanie, <kbd>R</kbd> nagrywanie, <kbd>P</kbd> zdjęcie, <kbd>Esc</kbd> wyjście.</p>
+    </section>
+    <section class="tabpage" data-tab="help">
+      <details>
+        <summary>Jak ustawić w Streamlabs?</summary>
+        <ol>
+          <li>Włącz <b>Tryb streamu</b> (<kbd>S</kbd>) – znikną panel, napisy i kursor. Okna przeglądarki <b>nie minimalizuj</b>.</li>
+          <li>W Streamlabs Desktop w scenie kliknij <b>+</b> → <b>Window Capture</b> i wybierz okno przeglądarki z tą stroną.</li>
+          <li>Jeśli obraz jest czarny, zmień <b>Capture Method</b> na <b>Windows 10 (1903 and up)</b>.</li>
+          <li>Pasek przeglądarki utnij: przeciągnij krawędź źródła z wciśniętym <kbd>Alt</kbd>.</li>
+          <li>Chcesz samą postać na tle gry? Wybierz tło <b>Zielone</b>, a w Streamlabs: prawy przycisk na źródle → <b>Filters</b> → <b>Chroma Key</b>.</li>
+          <li>Zwykłej kamerki nie dodawaj do sceny – używa jej już przeglądarka.</li>
+          <li>Na Discorda: <b>Settings</b> → <b>Virtual Webcam</b> → zainstaluj i uruchom, w Discordzie wybierz <b>Streamlabs Virtual Webcam</b> i wyłącz tu odbicie lustrzane.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>Jak ustawić w OBS?</summary>
+        <ol>
+          <li>Dodaj źródło <b>Przechwytywanie okna</b> i wybierz okno przeglądarki (włącz tu <b>Tryb streamu</b>).</li>
+          <li>Dla tła <b>Zielone</b> dodaj do źródła filtr <b>Kluczowanie koloru</b> (Chroma Key).</li>
+          <li>Na Discorda/Zooma: <b>Uruchom wirtualną kamerę</b> i wybierz <b>OBS Virtual Camera</b>.</li>
+        </ol>
+      </details>
+      <details id="diagBox">
+        <summary>Diagnostyka (gdy się zacina)</summary>
+        <ul id="diagProblems"><li>Sprawdzam…</li></ul>
+        <pre id="diagText"></pre>
+        <button class="btn" id="diagCopy">📋 Kopiuj raport</button>
+      </details>
+      <details>
+        <summary>Coś nie działa?</summary>
+        <ul>
+          <li><b>Efekt się spóźnia:</b> przesuń „Wygładzanie ruchu” w lewo.</li>
+          <li><b>Efekt drga:</b> przesuń „Wygładzanie ruchu” w prawo, dodaj światła z przodu.</li>
+          <li><b>Mało klatek na sekundę:</b> włącz „Tryb oszczędny” albo zmień rozdzielczość na 480p.</li>
+          <li><b>Tło „ucieka” na krawędziach:</b> usiądź na tle jednolitej ściany, dobrze oświetl twarz.</li>
+        </ul>
+      </details>
+    </section>
+    <div class="grow"></div>
+    <footer class="actions">
+      <button class="btn primary" id="snap" title="P">📸 Zdjęcie</button>
+      <button class="btn rec" id="rec" title="R">⏺ Nagraj klip</button>
+      <button class="btn" id="compare" title="Przytrzymaj (B)">👁 Porównaj</button>
+      <button class="btn" id="clean" title="S">🎬 Tryb streamu</button>
+      <button class="btn" id="hide" title="H">Ukryj panel</button>
+      <button class="btn" id="full" title="F">⛶ Pełny ekran</button>
+    </footer>
+  </aside>
+</div>
+
+<script type="module">
+import { FaceLandmarker, HandLandmarker, ImageSegmenter, FilesetResolver }
+  from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs";
+
+const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
+const MODELS = "https://storage.googleapis.com/mediapipe-models/";
+const FACE_MODEL = MODELS + "face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const HAND_MODEL = MODELS + "hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const PERSON_MODEL = MODELS + "image_segmenter/selfie_segmenter_landscape/float16/latest/selfie_segmenter_landscape.tflite";
+const HAIR_MODEL = MODELS + "image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite";
+
+// Kontury powiek (od kącika zewnętrznego dookoła) i punkty tęczówek z modelu MediaPipe Face Mesh.
+const EYES = [
+  { contour: [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246],
+    iris: [468, 469, 470, 471, 472] },
+  { contour: [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466],
+    iris: [473, 474, 475, 476, 477] },
+];
+// Kości dłoni (pary punktów) i obrys śródręcza – do wycinania dłoni z efektu.
+const HAND_BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const PALM = [0, 1, 5, 9, 13, 17];
+
+const $ = (id) => document.getElementById(id);
+const video = $("video"), out = $("out");
+const ctx = out.getContext("2d");
+const canvas = (w = 1, h = 1, read = false) => {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  return [c, c.getContext("2d", read ? { willReadFrequently: true } : undefined)];
+};
+// Z kamery kopiujemy do pamięci tylko mały wycinek wokół oczu (cała klatka zostaje na karcie graficznej).
+const [roiC, roic] = canvas(1, 1, true);
+const [eyeC, eyc] = canvas();
+const [maskC, mkc] = canvas(1, 1, true);
+const [fx, fxc] = canvas();
+const [segC, sgc] = canvas(256, 144);
+const [personC, psc] = canvas(256, 144);
+const [hairC, hrc] = canvas(256, 256);
+const [blurC, blc] = canvas(160, 90);
+const [bgC, bgc] = canvas();
+const [bgDynC, bdc] = canvas();
+const [customC, cuc] = canvas();
+
+// ---------- ustawienia (zapamiętywane w przeglądarce) ----------
+const ui = {};
+const SETTINGS = ["effect", "strength", "color", "iris", "glow", "smooth", "cover", "hair", "eco", "mirror", "res", "fps30", "fps60"];
+for (const id of SETTINGS) ui[id] = $(id);
+let bgMode = "none";
+const STORE = "oczy-ibadu-v2";
+function saveSettings() {
+  const s = { bg: bgMode };
+  for (const id of SETTINGS) s[id] = ui[id].type === "checkbox" ? ui[id].checked : ui[id].value;
+  try { localStorage.setItem(STORE, JSON.stringify(s)); } catch {}
+}
+function loadSettings() {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem(STORE) || "{}"); } catch {}
+  for (const id of SETTINGS) if (id in s) ui[id].type === "checkbox" ? (ui[id].checked = s[id]) : (ui[id].value = s[id]);
+  if (s.bg && s.bg !== "custom") bgMode = s.bg;
+}
+const val = (id) => +ui[id].value;
+
+// ---------- stan ----------
+let landmarker = null, handLandmarker = null, personSeg = null, hairSeg = null;
+let stream = null;
+let lastVideoTime = -1, frameNo = 0;
+let rawFace = null, lastSeen = -1e9, blinks = null;
+let hands = [], handsSeen = -1e9;
+let personMask = null, personReady = false;
+let hair = null;            // { data: Float32Array, x, y, s, size, t }
+let comparing = false;
+let src = null;             // klatka, którą właśnie przetwarzamy i rysujemy (wideo albo kopia z wątku modeli)
+const W = () => out.width, H = () => out.height;
+
+// ---------- wygładzanie (filtr One Euro) ----------
+class OneEuro {
+  constructor() { this.x = null; this.dx = 0; this.t = 0; }
+  static a(cutoff, dt) { const r = 2 * Math.PI * cutoff * dt; return r / (r + 1); }
+  filter(x, t, minCutoff, beta, dCutoff = 1) {
+    if (this.x === null) { this.x = x; this.t = t; return x; }
+    const dt = Math.max(1e-3, t - this.t); this.t = t;
+    const dx = (x - this.x) / dt;
+    this.dx += OneEuro.a(dCutoff, dt) * (dx - this.dx);
+    const cutoff = minCutoff + beta * Math.abs(this.dx);
+    this.x += OneEuro.a(cutoff, dt) * (x - this.x);
+    return this.x;
+  }
+  reset() { this.x = null; this.dx = 0; }
+}
+
+// Śledzenie dwuetapowe:
+//  1) położenie, obrót i skala głowy (średnia z kącików oczu) – wygładzane lekko, więc efekt nadąża za ruchem,
+//  2) kształt oka względem głowy – wygładzany mocniej, więc nie drga.
+const ANCHOR_L = [33, 133], ANCHOR_R = [263, 362];
+const TRACKED = [...new Set(EYES.flatMap((e) => [...e.contour, ...e.iris]))];
+const localF = new Map(TRACKED.map((i) => [i, [new OneEuro(), new OneEuro()]]));
+const headF = [new OneEuro(), new OneEuro(), new OneEuro(), new OneEuro()];
+const smoothed = [];
+const local = new Map();      // kształt oka względem głowy (u, q)
+const head = { cx: 0, cy: 0, vx: 0, vy: 0 };      // głowa dla rysowanej klatki (z przewidywaniem ruchu)
+const headBase = { cx: 0, cy: 0, vx: 0, vy: 0 };  // głowa z ostatniego wykrycia
+let faceT = 0;                // kiedy kamera dała klatkę, na której ostatnio wykryto twarz
+const eyeAlpha = [0, 0], covered = [0, 0], darkRatio = [0, 0], dbgHair = [0, 0];
+let blinkCorr = 0;          // samokalibracja: które mrugnięcie (lewe/prawe) to które oko
+let lastFrameT = 0;
+
+function resetSmoothing() {
+  for (const f of localF.values()) { f[0].reset(); f[1].reset(); }
+  headF.forEach((f) => f.reset());
+  eyeAlpha[0] = eyeAlpha[1] = covered[0] = covered[1] = 0;
+  head.vx = headBase.vx = 0; local.clear(); tpl = null; trackShift = null;
+}
+const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+function updateHeadAndEyes(t, w, h) {
+  const sm = val("smooth");
+  const P = (i) => [rawFace[i].x * w, rawFace[i].y * h];
+  const avg = (ids) => { let x = 0, y = 0; for (const i of ids) { const p = P(i); x += p[0]; y += p[1]; } return [x / ids.length, y / ids.length]; };
+  const L = avg(ANCHOR_L), R = avg(ANCHOR_R);
+  const gMin = 3 * Math.pow(0.08, sm), gBeta = 0.04;
+  const cx = headF[0].filter((L[0] + R[0]) / 2, t, gMin, gBeta, 5);
+  const cy = headF[1].filter((L[1] + R[1]) / 2, t, gMin, gBeta, 5);
+  const vx = headF[2].filter(R[0] - L[0], t, gMin, gBeta, 5);
+  const vy = headF[3].filter(R[1] - L[1], t, gMin, gBeta, 5);
+  const s2 = vx * vx + vy * vy;
+  if (s2 < 1) return;
+  Object.assign(headBase, { cx, cy, vx, vy });
+  const lMin = 4 * Math.pow(0.04, sm), lBeta = 2;
+  for (const i of TRACKED) {
+    const [px, py] = P(i);
+    const dx = px - cx, dy = py - cy;
+    const f = localF.get(i);
+    local.set(i, [f[0].filter((dx * vx + dy * vy) / s2, t, lMin, lBeta, 4), f[1].filter((-dx * vy + dy * vx) / s2, t, lMin, lBeta, 4)]);
+  }
+}
+
+// Gdy rysujemy klatkę nowszą niż ta, na której wykryto twarz, przesuwamy oczy o tyle,
+// o ile głowa zdążyła się w tym czasie ruszyć (prędkość z filtra). Bez tego oczy zostawałyby w tyle.
+function predictShift(lagS) {
+  const lag = Math.min(0.2, Math.max(0, lagS));
+  const io = Math.hypot(headBase.vx, headBase.vy);
+  let dx = headF[0].dx * lag, dy = headF[1].dx * lag;
+  const d = Math.hypot(dx, dy), lim = io * 0.6;
+  if (d > lim) { dx *= lim / d; dy *= lim / d; }
+  return [dx, dy];
+}
+function composeEyes(lagS, w, h) {
+  if (!headBase.vx || !local.size) return;
+  const lag = Math.min(0.2, Math.max(0, lagS));
+  const io = Math.hypot(headBase.vx, headBase.vy);
+  const clamp = (v, m) => Math.max(-m, Math.min(m, v));
+  // Przesunięcie od klatki z wykrycia: zmierzone na obrazie (śledzenie), a gdy się nie da – przewidziane z prędkości.
+  let [dx, dy] = trackShift && lag > 0 ? trackShift : predictShift(lag);
+  const cx = headBase.cx + dx, cy = headBase.cy + dy;
+  const vx = headBase.vx + clamp(headF[2].dx * lag, io * 0.15), vy = headBase.vy + clamp(headF[3].dx * lag, io * 0.15);
+  Object.assign(head, { cx, cy, vx, vy });
+  for (const [i, [u, q]] of local) smoothed[i] = { x: (cx + u * vx - q * vy) / w, y: (cy + u * vy + q * vx) / h };
+}
+
+// ---------- śledzenie oczu obrazem między wynikami modelu ----------
+// Model twarzy bez karty graficznej nie nadąża za każdą klatką. Zapamiętujemy wycinek obrazu wokół oczu
+// z klatki, na której model znalazł twarz, i w każdej nowej klatce szukamy, gdzie ten wycinek się przesunął.
+// To prawdziwy pomiar ruchu (nie zgadywanie), więc oczy trzymają się twarzy także przy szybkich ruchach.
+const TS = 0.5;                         // skala wycinków (połowa rozdzielczości)
+const [tplC, tplCtx] = canvas(1, 1, true);
+const [curC, curCtx] = canvas(1, 1, true);
+let tpl = null, trackShift = null;
+const gray = (d, n) => { const g = new Uint8Array(n); for (let i = 0; i < n; i++) g[i] = (d[i * 4] + 2 * d[i * 4 + 1] + d[i * 4 + 2]) >> 2; return g; };
+function captureTemplate(bitmap, lm, w, h, t) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const e of EYES) for (const i of e.contour) { const p = lm[i]; x0 = Math.min(x0, p.x * w); x1 = Math.max(x1, p.x * w); y0 = Math.min(y0, p.y * h); y1 = Math.max(y1, p.y * h); }
+  const ew = (x1 - x0) * 0.25;
+  x0 = Math.max(0, Math.round(x0 - ew * 0.3)); x1 = Math.min(w, Math.round(x1 + ew * 0.3));
+  y0 = Math.max(0, Math.round(y0 - ew * 0.5)); y1 = Math.min(h, Math.round(y1 + ew * 0.6));
+  const bw = x1 - x0, bh = y1 - y0;
+  if (bw < 16 || bh < 8) { tpl = null; return; }
+  const tw = Math.round(bw * TS), th = Math.round(bh * TS), k = bitmap.width / w;
+  tplC.width = tw; tplC.height = th;
+  tplCtx.drawImage(bitmap, x0 * k, y0 * k, bw * k, bh * k, 0, 0, tw, th);
+  tpl = { x: x0, y: y0, w: bw, h: bh, tw, th, data: gray(tplCtx.getImageData(0, 0, tw, th).data, tw * th), t };
+}
+function sad(T, tw, th, C, cw, ox, oy, step, best) {
+  let s = 0;
+  for (let y = 0; y < th; y += step) {
+    const ti = y * tw, ci = (y + oy) * cw + ox;
+    for (let x = 0; x < tw; x += step) { const d = T[ti + x] - C[ci + x]; s += d < 0 ? -d : d; }
+    if (s >= best) return s;           // ten wariant już przegrał – nie liczymy dalej
+  }
+  return s;
+}
+function trackEyes(now, w, h) {
+  trackShift = null;
+  if (!tpl || !headBase.vx || now - tpl.t > 700) return;
+  const io = Math.hypot(headBase.vx, headBase.vy);
+  const [px, py] = predictShift((now - tpl.t) / 1000);
+  const R = Math.round(Math.max(10, io * 0.4) * TS);           // zasięg szukania (w pikselach wycinka)
+  const { tw, th, data: T } = tpl;
+  // Obszar bieżącej klatki: wycinek przesunięty o przewidywanie ± zasięg.
+  const sx = Math.round((tpl.x + px) * TS) - R, sy = Math.round((tpl.y + py) * TS) - R;
+  const cw = tw + 2 * R, ch = th + 2 * R;
+  curC.width = cw; curC.height = ch;
+  curCtx.fillStyle = "#000"; curCtx.fillRect(0, 0, cw, ch);
+  curCtx.drawImage(video, sx / TS, sy / TS, cw / TS, ch / TS, 0, 0, cw, ch);
+  const C = gray(curCtx.getImageData(0, 0, cw, ch).data, cw * ch);
+  // Najpierw zgrubnie (co 2. pozycja, co 2. piksel), potem dokładnie wokół najlepszej.
+  let best = Infinity, bx = R, by = R;
+  for (let oy = 0; oy <= 2 * R; oy += 2) for (let ox = 0; ox <= 2 * R; ox += 2) {
+    const v = sad(T, tw, th, C, cw, ox, oy, 3, best);
+    if (v < best) { best = v; bx = ox; by = oy; }
+  }
+  best = Infinity;
+  let fx = bx, fy = by;
+  for (let oy = Math.max(0, by - 2); oy <= Math.min(2 * R, by + 2); oy++) for (let ox = Math.max(0, bx - 2); ox <= Math.min(2 * R, bx + 2); ox++) {
+    const v = sad(T, tw, th, C, cw, ox, oy, 2, best);
+    if (v < best) { best = v; fx = ox; fy = oy; }
+  }
+  const perPx = best / (Math.ceil(tw / 2) * Math.ceil(th / 2));
+  diag.trackErr = perPx;
+  if (perPx > 28) return;                                     // słabe dopasowanie (np. dłoń przed twarzą) – zostaje przewidywanie
+  // Pozycja wycinka w bieżącej klatce względem klatki z wykrycia (w pełnej rozdzielczości).
+  trackShift = [(sx + fx) / TS - tpl.x, (sy + fy) / TS - tpl.y];
+}
+
+// ---------- zasłonięte oczy ----------
+// Prawdziwe oko ma ciemną źrenicę/rzęsy; dłoń, kartka czy rękaw na oku są jednolite, o jasności skóry.
+let roi = null;              // { x, y, w, h, data } – piksele okolic oczu z bieżącej klatki
+function grabRoi(w, h) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, eyeW = 0;
+  for (const e of EYES) {
+    const a = smoothed[e.contour[0]], b = smoothed[e.contour[8]];
+    eyeW = Math.max(eyeW, Math.hypot((a.x - b.x) * w, (a.y - b.y) * h));
+    for (const i of e.contour) { const p = smoothed[i]; minX = Math.min(minX, p.x * w); maxX = Math.max(maxX, p.x * w); minY = Math.min(minY, p.y * h); maxY = Math.max(maxY, p.y * h); }
+  }
+  const x0 = Math.max(0, Math.floor(minX - eyeW * 0.6)), y0 = Math.max(0, Math.floor(minY - eyeW * 0.5));
+  const x1 = Math.min(w, Math.ceil(maxX + eyeW * 0.6)), y1 = Math.min(h, Math.ceil(maxY + eyeW * 1.5));
+  const rw = x1 - x0, rh = y1 - y0;
+  if (rw < 4 || rh < 4) return null;
+  if (roiC.width < rw || roiC.height < rh) { roiC.width = Math.max(roiC.width, rw); roiC.height = Math.max(roiC.height, rh); }
+  roic.drawImage(src, x0, y0, rw, rh, 0, 0, rw, rh);
+  return { x: x0, y: y0, w: rw, h: rh, data: roic.getImageData(0, 0, rw, rh).data };
+}
+function sampleLuma(x, y, r) {
+  const res = [];
+  if (!roi) return res;
+  r = Math.max(2, Math.round(r));
+  const x0 = Math.max(roi.x, Math.round(x - r)), x1 = Math.min(roi.x + roi.w, Math.round(x + r));
+  const y0 = Math.max(roi.y, Math.round(y - r)), y1 = Math.min(roi.y + roi.h, Math.round(y + r));
+  const step = Math.max(1, Math.floor(r / 6)), d = roi.data;
+  for (let yy = y0; yy < y1; yy += step) for (let xx = x0; xx < x1; xx += step) {
+    const i = ((yy - roi.y) * roi.w + (xx - roi.x)) * 4;
+    res.push(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+  }
+  return res.sort((a, b) => a - b);
+}
+const pct = (arr, p) => arr.length ? arr[Math.min(arr.length - 1, Math.floor(arr.length * p))] : 0;
+
+// Maska włosów jest zapisana względem głowy, więc pasuje nawet wtedy, gdy ma kilka klatek.
+function hairMapper() {
+  // Maska jest zapisana względem głowy, więc może mieć kilka sekund (włosy ruszają się razem z głową).
+  if (!hair || !ui.hair.checked || performance.now() - hair.t > 12000 || !head.vx) return null;
+  const h0 = hair.head, d1 = head.vx * head.vx + head.vy * head.vy;
+  const zr = (h0.vx * head.vx + h0.vy * head.vy) / d1, zi = (h0.vy * head.vx - h0.vx * head.vy) / d1;
+  const k = hair.size / hair.s;
+  return (x, y) => {
+    const dx = x - head.cx, dy = y - head.cy;
+    const hx = ((h0.cx + zr * dx - zi * dy - hair.x) * k) | 0, hy = ((h0.cy + zi * dx + zr * dy - hair.y) * k) | 0;
+    return hx >= 0 && hy >= 0 && hx < hair.size && hy < hair.size ? hair.data[hy * hair.size + hx] : 0;
+  };
+}
+function hairAt(x, y) { const f = hairMapper(); return f ? f(x, y) : 0; }
+function eyeDarkness(e, w, h) {
+  const s = Math.hypot(head.vx, head.vy);
+  const nx = -head.vy / s, ny = head.vx / s;                 // kierunek „w dół twarzy”
+  const p = (i) => [smoothed[i].x * w, smoothed[i].y * h];
+  const [ax, ay] = p(e.contour[0]), [bx, by] = p(e.contour[8]);
+  const eyeW = Math.hypot(ax - bx, ay - by);
+  const [ix, iy] = p(e.iris[0]);
+  const iris = sampleLuma(ix, iy, eyeW * 0.22);
+  const ex = (ax + bx) / 2, ey = (ay + by) / 2;
+  const cheek = sampleLuma(ex + nx * eyeW * 0.95, ey + ny * eyeW * 0.95, eyeW * 0.25);
+  const nose = sampleLuma(head.cx + nx * eyeW * 0.15, head.cy + ny * eyeW * 0.15, eyeW * 0.15);
+  const ref = Math.max(pct(cheek, 0.5), pct(nose, 0.5), 25);
+  // Faktura: kosmyki włosów to jasne i ciemne pasma (duży rozrzut jasności), dłoń czy kartka są gładkie.
+  irisTexture[eyeIndex(e)] = (pct(iris, 0.85) - pct(iris, 0.15)) / ref;
+  return pct(iris, 0.15) / ref;
+}
+const irisTexture = [0, 0];
+const eyeIndex = (e) => (e === EYES[0] ? 0 : 1);
+function distToSeg(x, y, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+}
+function pointInPoly(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function handCovers(e, w, h) {
+  if (!hands.length) return 0;
+  const pts = [e.iris[0], ...e.contour.filter((_, k) => k % 2 === 0)].map((i) => [smoothed[i].x * w, smoothed[i].y * h]);
+  let best = 0;
+  for (const hand of hands) {
+    const fw = Math.hypot(hand[5][0] - hand[9][0], hand[5][1] - hand[9][1]) * 0.7 + 4;
+    const palm = PALM.map((i) => hand[i]);
+    let inside = 0;
+    for (const [x, y] of pts) {
+      let hit = pointInPoly(x, y, palm);
+      for (const [a, b] of HAND_BONES) { if (hit) break; hit = distToSeg(x, y, hand[a], hand[b]) < fw; }
+      if (hit) inside++;
+    }
+    best = Math.max(best, inside / pts.length);
+  }
+  return best;
+}
+
+function updateTracking(now, w, h, newFace, lagMs = 0) {
+  const t = now / 1000;
+  const sm = val("smooth");
+  const dt = Math.min(0.1, Math.max(0.001, t - lastFrameT)); lastFrameT = t;
+  // Krótkie zgubienie twarzy nie wyłącza efektu (dłużej tolerujemy, gdy modele liczą wolno).
+  const visible = rawFace && now - lastSeen < Math.min(1500, 350 + 2.5 * (vwReady ? perf.latency || 0 : 0));
+  if (visible && newFace) updateHeadAndEyes(faceT / 1000, w, h);
+  if (visible) {
+    if (lagMs > 0) timed("track", () => trackEyes(now, w, h)); else trackShift = null;
+    composeEyes(lagMs / 1000, w, h);
+  }
+  if (now - handsSeen > 500) hands = [];
+  roi = visible && head.vx && smoothed[33] ? grabRoi(w, h) : null;
+
+  // Otwarcie oka z geometrii powiek.
+  const geoOpen = [0, 0];
+  EYES.forEach((e, n) => {
+    if (!smoothed[e.contour[0]]) return;
+    const p = (i) => smoothed[i];
+    const width = Math.hypot((p(e.contour[0]).x - p(e.contour[8]).x) * w, (p(e.contour[0]).y - p(e.contour[8]).y) * h);
+    const open = Math.hypot((p(e.contour[12]).x - p(e.contour[4]).x) * w, (p(e.contour[12]).y - p(e.contour[4]).y) * h);
+    geoOpen[n] = width > 0 ? open / width : 0;
+  });
+  // Model ocenia też mrugnięcie osobno (dokładniej przy patrzeniu w dół). Uczymy się, które to oko.
+  let blink = null;
+  if (blinks && newFace) {
+    blinkCorr = blinkCorr * 0.995 - (geoOpen[0] - geoOpen[1]) * (blinks[0] - blinks[1]);
+    if (Math.abs(blinkCorr) > 0.02) blink = blinkCorr > 0 ? blinks : [blinks[1], blinks[0]];
+  }
+
+  const kOpen = 1 - Math.exp(-dt / (0.04 + 0.12 * sm));
+  const kCover = 1 - Math.exp(-dt / 0.06);
+  EYES.forEach((e, n) => {
+    let target = 0;
+    if (visible && smoothed[e.contour[0]] && head.vx) {
+      target = smoothstep(0.08, 0.17, geoOpen[n]);
+      if (blink) target = Math.min(target, 1 - smoothstep(0.5, 0.85, blink[n]));
+      if (ui.cover.checked) {
+        if (newFace) {
+          darkRatio[n] = eyeDarkness(e, w, h);
+          // Kosmyk włosów na źrenicy to nie zasłonięcie – włosy omija maska włosów, piksel po pikselu.
+          const hairOnIris = hairAt(smoothed[e.iris[0]].x * w, smoothed[e.iris[0]].y * h);
+          // Model włosów potrafi wziąć gładką zasłonę za włosy – liczy się tylko, gdy widać fakturę kosmyków.
+          const hairTrust = hairOnIris * smoothstep(0.12, 0.3, irisTexture[n]);
+          dbgHair[n] = hairTrust;
+          const cov = Math.max(smoothstep(0.55, 0.8, darkRatio[n]) * (1 - smoothstep(0.3, 0.6, hairTrust)), smoothstep(0.25, 0.6, handCovers(e, w, h)));
+          covered[n] += (cov - covered[n]) * Math.min(1, kCover * 2);
+        }
+      } else covered[n] = 0;
+      target *= 1 - covered[n];
+    }
+    eyeAlpha[n] += (target - eyeAlpha[n]) * Math.max(kOpen, covered[n] > 0.5 ? kCover : 0);
+    if (eyeAlpha[n] < 0.003) eyeAlpha[n] = 0;
+  });
+  if (!visible && eyeAlpha[0] === 0 && eyeAlpha[1] === 0) resetSmoothing();
+  window.__oczy = { faceAge: Math.round(now - lastSeen), eyeAlpha: [...eyeAlpha], covered: [...covered],
+    darkRatio: [...darkRatio], hairIris: [...dbgHair], texture: [...irisTexture], hands: hands.length, hair: !!hair, person: personReady, blinkCorr,
+    live: liveMode, camFps: diag.camFps, outFps: diag.outFps,
+    models: { worker: vwReady, handWorker: !!handW, hand: !!handLandmarker || !!vwModels.hands || !!handW, person: !!personSeg || vwModels.person, hair: !!hairSeg, hairWorker: hairWorkerReady }, perf: Object.fromEntries(Object.entries(perf).map(([k, v]) => [k, +v.toFixed(1)])), autoEco };
+}
+
+window.__oczyDebug = () => ({ hair, head, perf });   // pomoc przy diagnozowaniu
+
+// ---------- kolory ----------
+function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function rgb(c, k = 1) { return `rgb(${c.map((v) => Math.max(0, Math.min(255, Math.round(v * k)))).join(",")})`; }
+function lighten(c, t) { return c.map((v) => v + (255 - v) * t); }
+
+// ---------- efekt oczu ----------
+function drawHandMask(c) {
+  c.globalCompositeOperation = "destination-out";
+  c.globalAlpha = 1;
+  c.strokeStyle = c.fillStyle = "#000";
+  c.lineCap = c.lineJoin = "round";
+  for (const hand of hands) {
+    c.lineWidth = Math.hypot(hand[5][0] - hand[9][0], hand[5][1] - hand[9][1]) * 1.25 + 6;
+    c.beginPath();
+    for (const [a, b] of HAND_BONES) { c.moveTo(...hand[a]); c.lineTo(...hand[b]); }
+    c.stroke();
+    c.beginPath();
+    PALM.forEach((i, k) => (k ? c.lineTo(...hand[i]) : c.moveTo(...hand[i])));
+    c.closePath(); c.fill(); c.stroke();
+  }
+}
+// Gładki kształt oka (krzywe przez środki boków) zamiast kanciastego wielokąta.
+function smoothEyePath(c, pts) {
+  const n = pts.length, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  c.beginPath();
+  const m0 = mid(pts[n - 1], pts[0]);
+  c.moveTo(m0[0], m0[1]);
+  for (let i = 0; i < n; i++) {
+    const p = pts[i], m = mid(p, pts[(i + 1) % n]);
+    c.quadraticCurveTo(p[0], p[1], m[0], m[1]);
+  }
+  c.closePath();
+}
+
+// Tekstura tęczówki: promieniste włókna, losowane raz dla każdego oka.
+const TEX = 360;
+function makeIrisTexture() {
+  const raw = Array.from({ length: TEX }, () => Math.random());
+  const fib = new Float32Array(TEX), phase = new Float32Array(TEX);
+  let ph = Math.random() * 6;
+  for (let i = 0; i < TEX; i++) {
+    fib[i] = 0.7 + 0.6 * (raw[i] * 0.5 + raw[(i + 1) % TEX] * 0.25 + raw[(i + TEX - 1) % TEX] * 0.25);
+    ph += (Math.random() - 0.5) * 0.6; phase[i] = ph;
+  }
+  return { fib, phase };
+}
+const irisTex = [makeIrisTexture(), makeIrisTexture()];
+
+function eyeGeometry(e, w, h) {
+  const P = (i) => [smoothed[i].x * w, smoothed[i].y * h];
+  const pts = e.contour.map(P);
+  const eyeW = Math.hypot(pts[0][0] - pts[8][0], pts[0][1] - pts[8][1]);
+  const [icx, icy] = P(e.iris[0]);
+  let ir = 0;
+  for (let k = 1; k < 5; k++) { const [x, y] = P(e.iris[k]); ir += Math.hypot(x - icx, y - icy); }
+  ir /= 4;
+  if (!(ir > 1) || ir > eyeW * 0.4) ir = eyeW * 0.23;
+  return { pts, eyeW, icx, icy, ir: ir * 1.05 };
+}
+
+// Przelicza kolor każdego piksela oka: granatowe białko, świecąca tęczówka z włóknami,
+// ciemna źrenica, zachowane odblaski; pomija włosy, dłonie, kącik oka i powieki.
+function processEye(e, n, w, h, base, strength, irisAmt, ov) {
+  const amount = eyeAlpha[n] * strength;
+  if (amount <= 0.002) return;
+  const { pts, eyeW, icx, icy, ir } = eyeGeometry(e, w, h);
+  if (eyeW < 6) return;
+  const feather = Math.max(1, eyeW * 0.035);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const [x, y] of pts) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+  const pad = feather * 3 + 2;
+  const rx = Math.max(0, Math.floor(minX - pad)), ry = Math.max(0, Math.floor(minY - pad));
+  const rw = Math.min(w, Math.ceil(maxX + pad)) - rx, rh = Math.min(h, Math.ceil(maxY + pad)) - ry;
+  if (rw < 2 || rh < 2) return;
+
+  if (maskC.width < rw || maskC.height < rh) { maskC.width = Math.max(maskC.width, rw); maskC.height = Math.max(maskC.height, rh); }
+  mkc.save();
+  mkc.clearRect(0, 0, maskC.width, maskC.height);
+  mkc.translate(-rx, -ry);
+  mkc.filter = `blur(${feather}px)`;
+  mkc.fillStyle = "#fff";
+  smoothEyePath(mkc, pts);
+  mkc.fill();
+  if (ui.cover.checked && hands.length) drawHandMask(mkc);
+  mkc.restore();
+  const mask = mkc.getImageData(0, 0, rw, rh).data;
+  const d = roi.data, RW = roi.w;
+  const at = (x, y) => (x + rx - roi.x >= 0 && y + ry - roi.y >= 0 && x + rx < roi.x + roi.w && y + ry < roi.y + roi.h)
+    ? ((y + ry - roi.y) * RW + (x + rx - roi.x)) * 4 : -1;
+
+  // Mapa włosów (z modelu segmentacji) w okolicy oka.
+  const hairF = hairMapper();
+
+  // Kolor „białka” tego oka – piksele dużo bardziej czerwone (skóra powiek, różowy kącik) nie dostają efektu.
+  const rb = [];
+  for (let y = 0; y < rh; y += 2) for (let x = 0; x < rw; x += 2) {
+    const mi = (y * rw + x) * 4, i = at(x, y);
+    if (i < 0 || mask[mi + 3] < 128) continue;
+    const dn = Math.hypot(rx + x - icx, ry + y - icy) / ir;
+    if (dn > 1.2 && dn < 3) rb.push(d[i] - d[i + 2]);
+  }
+  rb.sort((a, b) => a - b);
+  const rbBase = rb.length > 8 ? rb[Math.floor(rb.length * 0.35)] : 25;
+  const [cornerX, cornerY] = pts[8];          // wewnętrzny kącik oka (przy nosie)
+
+  const sclera = [base[0] * 0.36 + 6, base[1] * 0.36 + 10, base[2] * 0.42 + 14];
+  const iris = lighten(base, 0.2);
+  const pupil = [base[0] * 0.06 + 3, base[1] * 0.06 + 5, base[2] * 0.08 + 10];
+  const irisGain = 0.55 + 0.9 * irisAmt;
+  const roll = Math.atan2(head.vy, head.vx);
+  const { fib, phase } = irisTex[n];
+
+  for (let y = 0; y < rh; y++) {
+    for (let x = 0; x < rw; x++) {
+      const mi = (y * rw + x) * 4;
+      let m = (mask[mi + 3] / 255) * amount;
+      if (m < 0.004) continue;
+      const i = at(x, y);
+      if (i < 0) continue;
+      const R = d[i], G = d[i + 1], B = d[i + 2];
+      const L = (0.299 * R + 0.587 * G + 0.114 * B) / 255;
+      const px = rx + x + 0.5 - icx, py = ry + y + 0.5 - icy;
+      const dn = Math.hypot(px, py) / ir;   // 1 = brzeg tęczówki
+
+      if (hairF) m *= 1 - smoothstep(0.2, 0.5, hairF(rx + x, ry + y));
+      // Skóra powiek (brzeg maski) i różowy kącik przy nosie zostają naturalne; środek białka zawsze dostaje efekt.
+      if (dn > 1.15) {
+        const edge = 1 - smoothstep(150, 250, mask[mi + 3]);
+        const corner = 1 - smoothstep(0.12, 0.28, Math.hypot(rx + x - cornerX, ry + y - cornerY) / eyeW);
+        m *= 1 - 0.95 * Math.max(edge, corner) * smoothstep(rbBase + 18, rbBase + 45, R - B) * smoothstep(0.22, 0.4, L) * smoothstep(1.15, 1.5, dn);
+      }
+      if (m < 0.004) continue;
+
+      // Białko: granat, ciemniejący w stronę kącików, z ciemną obwódką przy tęczówce.
+      const k = (0.35 + 0.95 * L) * (1 - 0.55 * smoothstep(1.1, 2.8, dn)) * (1 - 0.45 * Math.exp(-((dn - 1.04) ** 2) / 0.006));
+      let oR = sclera[0] * k, oG = sclera[1] * k, oB = sclera[2] * k;
+
+      // Tęczówka: jasna, nasycona, z włóknami i jaśniejszym pierścieniem przy źrenicy.
+      const wI = smoothstep(1.06, 0.93, dn);
+      if (wI > 0) {
+        let ang = (Math.atan2(py, px) - roll) / (2 * Math.PI); ang -= Math.floor(ang);
+        const fa = ang * TEX, i0 = fa | 0, f = fa - i0, i1 = (i0 + 1) % TEX;
+        const fibre = fib[i0] * (1 - f) + fib[i1] * f;
+        const crypt = 1 + 0.12 * Math.sin(dn * 16 + phase[i0]);
+        const collar = 1 + 0.4 * Math.exp(-((dn - 0.56) ** 2) / 0.01);
+        const limbus = 1 - 0.55 * smoothstep(0.72, 1.0, dn);
+        const v = (0.45 + 0.75 * L) * fibre * crypt * collar * limbus * irisGain;
+        oR += (iris[0] * v - oR) * wI; oG += (iris[1] * v - oG) * wI; oB += (iris[2] * v - oB) * wI;
+      }
+      // Źrenica: prawie czarna.
+      const wP = smoothstep(0.47, 0.37, dn);
+      if (wP > 0) {
+        const v = 0.6 + 0.8 * L;
+        oR += (pupil[0] * v - oR) * wP; oG += (pupil[1] * v - oG) * wP; oB += (pupil[2] * v - oB) * wP;
+      }
+      // Odblaski światła na tęczówce i źrenicy zostają jasne.
+      const spec = smoothstep(0.58, 0.88, L) * smoothstep(0.98, 0.85, dn) * 0.9;
+      if (spec > 0) { oR += (R * 0.75 + 30 - oR) * spec; oG += (G * 0.85 + 30 - oG) * spec; oB += (Math.max(B, 220) - oB) * spec; }
+
+      // Nakładka: kolor efektu + przezroczystość m (rysowana na obraz kamery).
+      ov[i] = oR; ov[i + 1] = oG; ov[i + 2] = oB; ov[i + 3] = Math.min(255, m * 255);
+    }
+  }
+}
+
+// Delikatna poświata dookoła oczu (bez rozjaśniania samego oka).
+function drawGlow(w, h, base, glowAmt) {
+  if (glowAmt <= 0) return;
+  const geo = EYES.map((e) => eyeGeometry(e, w, h));
+  const eyeW = Math.max(geo[0].eyeW, geo[1].eyeW);
+  if (eyeW < 6) return;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const g of geo) for (const [x, y] of g.pts) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+  const pad = eyeW * 0.9;
+  const rx = Math.max(0, Math.floor(minX - pad)), ry = Math.max(0, Math.floor(minY - pad));
+  const rw = Math.min(w, Math.ceil(maxX + pad)) - rx, rh = Math.min(h, Math.ceil(maxY + pad)) - ry;
+  if (rw <= 0 || rh <= 0) return;
+  // Poświata jest miękka, więc liczymy ją w 1/4 rozdzielczości – wygląda tak samo, a jest wielokrotnie szybsza.
+  const sc = 0.25, gw = Math.ceil(rw * sc), gh = Math.ceil(rh * sc);
+  if (fx.width < gw || fx.height < gh) { fx.width = Math.max(fx.width, gw); fx.height = Math.max(fx.height, gh); }
+  fxc.save();
+  fxc.clearRect(0, 0, fx.width, fx.height);
+  fxc.setTransform(sc, 0, 0, sc, -rx * sc, -ry * sc);
+  fxc.filter = `blur(${eyeW * 0.22 * sc}px)`;
+  fxc.fillStyle = rgb(base);
+  geo.forEach((g, n) => {
+    if (!eyeAlpha[n]) return;
+    fxc.globalAlpha = eyeAlpha[n];
+    smoothEyePath(fxc, g.pts); fxc.fill();
+  });
+  fxc.globalAlpha = 1;
+  fxc.globalCompositeOperation = "destination-out";
+  fxc.filter = `blur(${Math.max(0.5, eyeW * 0.04 * sc)}px)`;
+  geo.forEach((g) => { smoothEyePath(fxc, g.pts); fxc.fill(); });
+  if (ui.cover.checked && hands.length) drawHandMask(fxc);
+  fxc.restore();
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.globalCompositeOperation = "screen";
+  ctx.globalAlpha = Math.min(1, glowAmt);
+  ctx.drawImage(fx, 0, 0, gw, gh, rx, ry, rw, rh);
+  ctx.restore();
+}
+
+// ---------- segmentacja: włosy przy oczach i sylwetka do tła ----------
+// Model włosów jest ciężki, więc działa w osobnym wątku (Web Worker) i nie blokuje obrazu.
+// Wynik może być o kilka klatek starszy – maska jest zapisana względem głowy, więc nadal pasuje.
+// Zwykły (nie modułowy) wątek – działa także, gdy strona jest otwarta prosto z pliku na dysku.
+const HAIR_WORKER_SRC = `
+var module = { exports: {} }, exports = module.exports;
+for (let i = 0; ; i++) {   // przy chwilowym błędzie sieci próbujemy jeszcze raz
+  try { importScripts("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.cjs"); break; }
+  catch (e) { if (i >= 2) throw e; }
+}
+(() => {   // własny zakres nazw – nie koliduje z nazwami w bibliotece
+const { ImageSegmenter, FilesetResolver } = module.exports;
+let seg = null;
+self.onmessage = async (e) => {
+  const m = e.data;
+  if (m.type === "init") {
+    try {
+      const files = await FilesetResolver.forVisionTasks(m.wasm);
+      const make = (delegate) => ImageSegmenter.createFromOptions(files, {
+        baseOptions: { modelAssetPath: m.model, delegate }, runningMode: "IMAGE",
+        outputConfidenceMasks: true, outputCategoryMask: false });
+      if (m.cpu) seg = await make("CPU");
+      else try { seg = await make("GPU"); } catch { seg = await make("CPU"); }
+      self.postMessage({ type: "ready" });
+    } catch (err) { self.postMessage({ type: "error", message: String(err) }); }
+    return;
+  }
+  if (m.type !== "frame") return;
+  let data = null, size = 0;
+  const t0 = performance.now();
+  try {
+    seg.segment(m.bitmap, (res) => {
+      const k = res.confidenceMasks;
+      if (!k || k.length < 2) return;
+      const hairM = k[1].getAsFloat32Array(), acc = k.length > 5 ? k[5].getAsFloat32Array() : null;
+      data = new Float32Array(hairM.length); size = k[1].width;
+      for (let i = 0; i < hairM.length; i++) data[i] = acc ? Math.max(hairM[i], acc[i] * 0.8) : hairM[i];
+    });
+  } catch (err) { /* pomijamy tę klatkę */ }
+  m.bitmap.close();
+  self.postMessage({ type: "result", data, size, ms: performance.now() - t0 }, data ? [data.buffer] : []);
+};
+})();`;
+let hairSentAt = 0, hairWorker = null, hairWorkerReady = false, hairBusy = false, hairPending = null;
+function startHairWorker() {
+  return new Promise((resolve) => {
+    try {
+      const url = URL.createObjectURL(new Blob([HAIR_WORKER_SRC], { type: "text/javascript" }));
+      hairWorker = new Worker(url);
+    } catch { resolve(false); return; }
+    const fail = (msg) => { diag.hairErr = String(msg || "nieznany błąd"); hairWorker?.terminate(); hairWorker = null; resolve(false); };
+    hairWorker.onerror = (e) => fail(e.message || "błąd ładowania wątku");
+    hairWorker.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "ready") { hairWorkerReady = true; resolve(true); }
+      else if (m.type === "error") { console.warn("Wątek włosów:", m.message); fail(m.message); }
+      else if (m.type === "result") {
+        if (m.data && hairPending) hair = { ...hairPending, data: thickenHair(m.data, m.size), size: m.size };
+        if (m.ms) perf.hairModel = perf.hairModel ? perf.hairModel * 0.8 + m.ms * 0.2 : m.ms;
+        hairBusy = false;
+      }
+    };
+    hairWorker.postMessage({ type: "init", wasm: WASM_URL, model: HAIR_MODEL, cpu: cpuOnly() });
+  });
+}
+function cropForHair() {
+  const io = Math.hypot(head.vx, head.vy);
+  const s = Math.round(io * 3.4), x = Math.round(head.cx - s / 2), y = Math.round(head.cy - s * 0.45);
+  hrc.fillStyle = "#000"; hrc.fillRect(0, 0, 256, 256);
+  hrc.drawImage(src, x, y, s, s, 0, 0, 256, 256);
+  return { x, y, s, head: { ...head } };
+}
+// Pojedyncze cienkie kosmyki model widzi słabo (cieńsze niż piksel jego maski) – lekko je pogrubiamy.
+function thickenHair(d, n) {
+  const o = new Float32Array(d.length);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let m = 0;
+    for (let dy = -1; dy <= 1; dy++) { const yy = y + dy; if (yy < 0 || yy >= n) continue;
+      for (let dx = -1; dx <= 1; dx++) { const xx = x + dx; if (xx >= 0 && xx < n && d[yy * n + xx] > m) m = d[yy * n + xx]; } }
+    o[y * n + x] = Math.max(d[y * n + x], m * 0.85);
+  }
+  return o;
+}
+function segmentHair(now) {
+  if (!smoothed[33] || !head.vx) return;
+  if (hairWorkerReady) {
+    if (hairBusy) return;
+    hairBusy = true;
+    const crop = cropForHair();
+    createImageBitmap(hairC).then((bitmap) => {
+      hairPending = { ...crop, t: now };
+      hairWorker.postMessage({ type: "frame", bitmap }, [bitmap]);
+    }).catch(() => { hairBusy = false; });
+    return;
+  }
+  segmentHairMain(now);
+}
+function segmentHairMain(now) {
+  if (!hairSeg || !smoothed[33] || !head.vx) return;
+  const { x, y, s, head: snap } = cropForHair();
+  try {
+    hairSeg.segment(hairC, (res) => {
+      const m = res.confidenceMasks;
+      if (!m || m.length < 2) return;
+      const arr = m[1].getAsFloat32Array();                 // 1 = włosy
+      const acc = m.length > 5 ? m[5].getAsFloat32Array() : null;   // 5 = dodatki (np. oprawki okularów)
+      const data = new Float32Array(arr.length);
+      for (let i = 0; i < arr.length; i++) data[i] = acc ? Math.max(arr[i], acc[i] * 0.8) : arr[i];
+      hair = { data: thickenHair(data, m[1].width), x, y, s, size: m[1].width, t: now, head: snap };
+    });
+  } catch (e) { console.warn(e); }
+}
+
+function segmentPerson(now) {
+  if (!personSeg) return;
+  sgc.drawImage(video, 0, 0, segC.width, segC.height);
+  try {
+    personSeg.segmentForVideo(segC, now, (res) => {
+      const m = res.confidenceMasks;
+      if (!m || !m.length) return;
+      applyPersonMask(m[m.length - 1].getAsFloat32Array(), m[0].width, m[0].height);   // ostatnia maska = osoba
+    });
+  } catch (e) { console.warn(e); }
+}
+function applyPersonMask(arr, mw, mh) {
+  const n = arr.length;
+  if (!personMask || personMask.length !== n) { personMask = new Float32Array(n); personReady = false; }
+  const img = psc.createImageData(mw, mh), d = img.data;
+  const keep = personReady ? 0.35 : 0;              // lekkie wygładzenie w czasie – mniej migotania krawędzi
+  for (let i = 0; i < n; i++) {
+    const v = smoothstep(0.25, 0.75, arr[i]);
+    const a = (personMask[i] = personMask[i] * keep + v * (1 - keep));
+    d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 255; d[i * 4 + 3] = a * 255;
+  }
+  if (personC.width !== mw || personC.height !== mh) { personC.width = mw; personC.height = mh; }
+  psc.putImageData(img, 0, 0);
+  personReady = true;
+}
+
+// ---------- tła ----------
+function rng(seed) {
+  return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+function drawOffice(c, Wd, Hd) {
+  const r = rng(7), u = Hd / 100;          // u = 1% wysokości
+  const wallB = Hd * 0.7, ceil = Hd * 0.12;
+  // ściana
+  let g = c.createLinearGradient(0, 0, 0, wallB);
+  g.addColorStop(0, "#d6ccb1"); g.addColorStop(1, "#c3b796");
+  c.fillStyle = g; c.fillRect(0, 0, Wd, wallB);
+  // sufit podwieszany z kasetonami i świetlówkami
+  c.fillStyle = "#e9e5d9"; c.fillRect(0, 0, Wd, ceil);
+  c.strokeStyle = "rgba(120,112,95,.45)"; c.lineWidth = Math.max(1, u * 0.25);
+  for (let i = -2; i <= 10; i++) { const x = (Wd / 8) * i; c.beginPath(); c.moveTo(x + (x - Wd / 2) * -0.15, 0); c.lineTo(x, ceil); c.stroke(); }
+  for (const yy of [ceil * 0.4, ceil * 0.75]) { c.beginPath(); c.moveTo(0, yy); c.lineTo(Wd, yy); c.stroke(); }
+  for (const lx of [0.18, 0.6]) {
+    const x0 = Wd * lx, lw = Wd * 0.17;
+    c.fillStyle = "#fffef4"; c.fillRect(x0, ceil * 0.42, lw, ceil * 0.32);
+    g = c.createRadialGradient(x0 + lw / 2, ceil, 0, x0 + lw / 2, ceil, Hd * 0.45);
+    g.addColorStop(0, "rgba(255,252,232,.38)"); g.addColorStop(1, "rgba(255,252,232,0)");
+    c.fillStyle = g; c.fillRect(0, ceil, Wd, wallB - ceil);
+  }
+  g = c.createLinearGradient(0, ceil, 0, ceil + u * 3);
+  g.addColorStop(0, "rgba(60,50,30,.25)"); g.addColorStop(1, "rgba(60,50,30,0)");
+  c.fillStyle = g; c.fillRect(0, ceil, Wd, u * 3);
+  // wykładzina
+  g = c.createLinearGradient(0, wallB, 0, Hd);
+  g.addColorStop(0, "#5b6064"); g.addColorStop(1, "#42464a");
+  c.fillStyle = g; c.fillRect(0, wallB, Wd, Hd - wallB);
+  for (let i = 0; i < (Wd * Hd) / 900; i++) {
+    c.fillStyle = `rgba(${r() < 0.5 ? "255,255,255" : "0,0,0"},${0.05 + r() * 0.06})`;
+    c.fillRect(r() * Wd, wallB + r() * (Hd - wallB), u * 0.3, u * 0.3);
+  }
+  c.fillStyle = "#857a62"; c.fillRect(0, wallB - u * 1.2, Wd, u * 1.2);
+  // okno z żaluzjami
+  const wx = Wd * 0.71, ww = Wd * 0.25, wy = Hd * 0.18, wh = Hd * 0.38;
+  c.fillStyle = "#dcd7c9"; c.fillRect(wx - u, wy - u, ww + 2 * u, wh + 2 * u);
+  g = c.createLinearGradient(wx, wy, wx + ww, wy + wh);
+  g.addColorStop(0, "#eef4f6"); g.addColorStop(1, "#c4d5dc");
+  c.fillStyle = g; c.fillRect(wx, wy, ww, wh);
+  for (let yy = wy; yy < wy + wh * 0.82; yy += u * 1.6) {
+    c.fillStyle = "rgba(248,246,238,.95)"; c.fillRect(wx, yy, ww, u * 1.05);
+    c.fillStyle = "rgba(120,115,100,.25)"; c.fillRect(wx, yy + u * 1.05, ww, u * 0.2);
+  }
+  // szafki na dokumenty
+  const cab = (x0, cw, top, col, drawers) => {
+    const h0 = wallB + u * 4 - top;
+    g = c.createLinearGradient(x0, 0, x0 + cw, 0);
+    g.addColorStop(0, col[0]); g.addColorStop(1, col[1]);
+    c.fillStyle = g; c.fillRect(x0, top, cw, h0);
+    for (let k = 0; k < drawers; k++) {
+      const dy = top + (h0 / drawers) * k;
+      c.strokeStyle = "rgba(0,0,0,.25)"; c.lineWidth = u * 0.25;
+      c.strokeRect(x0 + u * 0.6, dy + u * 0.6, cw - u * 1.2, h0 / drawers - u * 1.2);
+      c.fillStyle = "#3d3f42"; c.fillRect(x0 + cw * 0.38, dy + u * 2.2, cw * 0.24, u * 0.9);
+      c.fillStyle = "#f2efe6"; c.fillRect(x0 + cw * 0.42, dy + u * 3.6, cw * 0.16, u * 1.2);
+    }
+  };
+  cab(Wd * 0.02, Wd * 0.11, Hd * 0.36, ["#8c8f95", "#6f7278"], 4);
+  cab(Wd * 0.13, Wd * 0.1, Hd * 0.45, ["#a6a090", "#8b8574"], 3);
+  // tablica suchościeralna z bazgrołami
+  const bx = Wd * 0.26, bw = Wd * 0.25, by = Hd * 0.19, bh = Hd * 0.2;
+  c.fillStyle = "#b9bcbf"; c.fillRect(bx - u * 0.8, by - u * 0.8, bw + u * 1.6, bh + u * 1.6);
+  c.fillStyle = "#f5f6f3"; c.fillRect(bx, by, bw, bh);
+  c.lineWidth = u * 0.35; c.lineCap = "round";
+  for (let k = 0; k < 9; k++) {
+    c.strokeStyle = ["rgba(30,60,160,.6)", "rgba(180,30,30,.55)", "rgba(20,20,20,.55)"][k % 3];
+    c.beginPath();
+    let x = bx + bw * (0.08 + r() * 0.6), y = by + bh * (0.15 + r() * 0.7);
+    c.moveTo(x, y);
+    for (let j = 0; j < 5; j++) { x += bw * (0.02 + r() * 0.07); c.quadraticCurveTo(x - bw * 0.02, y + (r() - 0.5) * bh * 0.18, x, y + (r() - 0.5) * bh * 0.08); }
+    c.stroke();
+  }
+  c.fillStyle = "#9da1a5"; c.fillRect(bx, by + bh + u * 0.8, bw, u * 0.9);
+  // zegar
+  const cx = Wd * 0.585, cy = Hd * 0.215, cr = u * 4.5;
+  c.fillStyle = "#26282b"; c.beginPath(); c.arc(cx, cy, cr * 1.12, 0, Math.PI * 2); c.fill();
+  c.fillStyle = "#fbfaf5"; c.beginPath(); c.arc(cx, cy, cr, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = "#333"; c.lineWidth = u * 0.3;
+  for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; c.beginPath(); c.moveTo(cx + Math.cos(a) * cr * 0.8, cy + Math.sin(a) * cr * 0.8); c.lineTo(cx + Math.cos(a) * cr * 0.92, cy + Math.sin(a) * cr * 0.92); c.stroke(); }
+  c.lineWidth = u * 0.5; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + cr * 0.45, cy - cr * 0.2); c.stroke();
+  c.lineWidth = u * 0.35; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx - cr * 0.15, cy - cr * 0.72); c.stroke();
+  // obrazek w ramce
+  const fx0 = Wd * 0.55, fy0 = Hd * 0.31, fw = Wd * 0.1, fh = Hd * 0.15;
+  c.fillStyle = "#3b2f23"; c.fillRect(fx0, fy0, fw, fh);
+  g = c.createLinearGradient(0, fy0, 0, fy0 + fh);
+  g.addColorStop(0, "#9cc3dc"); g.addColorStop(1, "#e8d9b5");
+  c.fillStyle = g; c.fillRect(fx0 + u, fy0 + u, fw - 2 * u, fh - 2 * u);
+  c.fillStyle = "#5d6f62"; c.beginPath(); c.moveTo(fx0 + u, fy0 + fh - u); c.lineTo(fx0 + fw * 0.4, fy0 + fh * 0.4); c.lineTo(fx0 + fw * 0.65, fy0 + fh * 0.65); c.lineTo(fx0 + fw * 0.8, fy0 + fh * 0.5); c.lineTo(fx0 + fw - u, fy0 + fh - u); c.fill();
+  // monitory zza ścianek boksów
+  const mon = (x0, mw) => {
+    c.fillStyle = "#d4ccb6"; c.fillRect(x0, Hd * 0.47, mw, Hd * 0.09);
+    c.fillStyle = "#24343a"; c.fillRect(x0 + mw * 0.1, Hd * 0.48, mw * 0.8, Hd * 0.065);
+    c.fillStyle = "rgba(120,200,230,.15)"; c.fillRect(x0 + mw * 0.1, Hd * 0.48, mw * 0.8, Hd * 0.03);
+  };
+  mon(Wd * 0.36, Wd * 0.075); mon(Wd * 0.79, Wd * 0.07);
+  // ścianki boksów
+  for (let k = 0; k < 6; k++) {
+    const px0 = Wd * (0.25 + k * 0.155), pw = Wd * 0.15, top = Hd * 0.54;
+    g = c.createLinearGradient(px0, 0, px0 + pw, 0);
+    g.addColorStop(0, "#7f8994"); g.addColorStop(1, "#6d7681");
+    c.fillStyle = g; c.fillRect(px0, top, pw, Hd * 0.3);
+    c.fillStyle = "rgba(255,255,255,.04)";
+    for (let x = px0; x < px0 + pw; x += u * 0.7) c.fillRect(x, top, u * 0.2, Hd * 0.3);
+    c.fillStyle = "#515860"; c.fillRect(px0, top - u * 0.9, pw, u * 1.2);
+  }
+  // kubek i roślinka
+  c.fillStyle = "#f3efe6"; c.fillRect(Wd * 0.47, Hd * 0.5, u * 2.4, u * 3);
+  const potX = Wd * 0.93, potY = Hd * 0.66;
+  c.fillStyle = "#8a4b2d"; c.beginPath(); c.moveTo(potX - u * 3.5, potY); c.lineTo(potX + u * 3.5, potY); c.lineTo(potX + u * 2.6, potY + u * 7); c.lineTo(potX - u * 2.6, potY + u * 7); c.fill();
+  for (let k = 0; k < 14; k++) {
+    const a = -Math.PI / 2 + (r() - 0.5) * 2.4, len = u * (7 + r() * 9);
+    c.fillStyle = `hsl(${105 + r() * 30}, ${35 + r() * 20}%, ${22 + r() * 15}%)`;
+    c.save(); c.translate(potX, potY); c.rotate(a);
+    c.beginPath(); c.ellipse(len / 2, 0, len / 2, u * 1.3, 0, 0, Math.PI * 2); c.fill(); c.restore();
+  }
+  // ciepłe światło jarzeniówek i winieta
+  c.fillStyle = "rgba(255,246,214,.07)"; c.fillRect(0, 0, Wd, Hd);
+  g = c.createRadialGradient(Wd / 2, Hd * 0.45, Hd * 0.3, Wd / 2, Hd * 0.45, Hd * 1.1);
+  g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(20,15,5,.45)");
+  c.fillStyle = g; c.fillRect(0, 0, Wd, Hd);
+}
+
+function drawArrakis(c, Wd, Hd) {
+  const r = rng(42), u = Hd / 100;
+  const horizon = Hd * 0.56;
+  let g = c.createLinearGradient(0, 0, 0, horizon);
+  g.addColorStop(0, "#9c5631"); g.addColorStop(0.5, "#df9a5c"); g.addColorStop(1, "#f6d29a");
+  c.fillStyle = g; c.fillRect(0, 0, Wd, Hd);
+  // słońce i dwa księżyce
+  const sx = Wd * 0.78, sy = Hd * 0.2;
+  g = c.createRadialGradient(sx, sy, 0, sx, sy, Hd * 0.6);
+  g.addColorStop(0, "rgba(255,248,222,.95)"); g.addColorStop(0.08, "rgba(255,236,190,.7)"); g.addColorStop(1, "rgba(255,220,160,0)");
+  c.fillStyle = g; c.fillRect(0, 0, Wd, Hd);
+  const moon = (x, y, rad, a) => {
+    g = c.createRadialGradient(x - rad * 0.3, y - rad * 0.3, rad * 0.1, x, y, rad);
+    g.addColorStop(0, `rgba(250,240,225,${a})`); g.addColorStop(1, `rgba(220,200,180,${a * 0.6})`);
+    c.fillStyle = g; c.beginPath(); c.arc(x, y, rad, 0, Math.PI * 2); c.fill();
+    c.fillStyle = `rgba(160,130,110,${a * 0.35})`;
+    for (let k = 0; k < 4; k++) { c.beginPath(); c.arc(x + (r() - 0.5) * rad, y + (r() - 0.5) * rad, rad * (0.1 + r() * 0.15), 0, Math.PI * 2); c.fill(); }
+  };
+  moon(Wd * 0.2, Hd * 0.15, u * 5.5, 0.55);
+  moon(Wd * 0.29, Hd * 0.25, u * 2.6, 0.45);
+  // odległe skały
+  const mesa = (y0, col, rough) => {
+    c.fillStyle = col; c.beginPath(); c.moveTo(0, Hd);
+    let x = 0, y = y0;
+    c.lineTo(0, y);
+    while (x < Wd) {
+      x += Wd * (0.01 + r() * 0.04);
+      if (r() < 0.25) y = y0 - u * (r() * rough);
+      c.lineTo(x, y);
+    }
+    c.lineTo(Wd, Hd); c.fill();
+  };
+  mesa(horizon - u * 1, "rgba(150,90,60,.45)", 9);
+  mesa(horizon + u * 1.5, "rgba(120,68,42,.6)", 6);
+  // wydmy – kilka warstw, bliżej jaśniejsze i wyższe
+  const layers = [
+    { y: 0.6, a: 2.2, top: "#e8b277", bot: "#c27c47" },
+    { y: 0.68, a: 3.5, top: "#efbc80", bot: "#b86f3c" },
+    { y: 0.78, a: 5, top: "#f3c58a", bot: "#a85f31" },
+    { y: 0.9, a: 6.5, top: "#f7cf96", bot: "#9a542a" },
+  ];
+  for (const L of layers) {
+    const f1 = 1 + r() * 2, f2 = 3 + r() * 3, p1 = r() * 6, p2 = r() * 6;
+    const ridge = (x) => Hd * L.y - u * L.a * (Math.sin((x / Wd) * Math.PI * f1 + p1) * 1.2 + Math.sin((x / Wd) * Math.PI * f2 + p2) * 0.5);
+    g = c.createLinearGradient(0, Hd * L.y - u * L.a * 2, 0, Hd);
+    g.addColorStop(0, L.top); g.addColorStop(1, L.bot);
+    c.fillStyle = g; c.beginPath(); c.moveTo(0, Hd);
+    for (let x = 0; x <= Wd; x += Wd / 120) c.lineTo(x, ridge(x));
+    c.lineTo(Wd, Hd); c.fill();
+    c.strokeStyle = "rgba(255,238,200,.55)"; c.lineWidth = u * 0.35; c.beginPath();
+    for (let x = 0; x <= Wd; x += Wd / 120) x ? c.lineTo(x, ridge(x)) : c.moveTo(x, ridge(x));
+    c.stroke();
+    // cień po zawietrznej stronie grzbietu
+    c.fillStyle = "rgba(110,55,25,.18)"; c.beginPath(); c.moveTo(0, ridge(0));
+    for (let x = 0; x <= Wd; x += Wd / 120) c.lineTo(x, ridge(x) + u * 0.5);
+    for (let x = Wd; x >= 0; x -= Wd / 120) c.lineTo(x, ridge(x) + u * (2.5 + 2 * Math.max(0, Math.sin((x / Wd) * Math.PI * f2 + p2))));
+    c.fill();
+  }
+  // zmarszczki piasku na pierwszym planie
+  c.strokeStyle = "rgba(140,80,40,.18)"; c.lineWidth = u * 0.25;
+  for (let k = 0; k < 40; k++) {
+    const y = Hd * (0.86 + r() * 0.13), x = r() * Wd, l = Wd * (0.04 + r() * 0.08);
+    c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + l / 2, y - u * 0.8, x + l, y); c.stroke();
+  }
+  // gorące powietrze nad horyzontem
+  g = c.createLinearGradient(0, horizon - u * 8, 0, horizon + u * 10);
+  g.addColorStop(0, "rgba(246,212,156,0)"); g.addColorStop(0.5, "rgba(246,212,156,.35)"); g.addColorStop(1, "rgba(246,212,156,0)");
+  c.fillStyle = g; c.fillRect(0, horizon - u * 8, Wd, u * 18);
+}
+
+function drawGreen(c, Wd, Hd) { c.fillStyle = "#00b140"; c.fillRect(0, 0, Wd, Hd); }
+
+const BG_DRAW = { office: drawOffice, arrakis: drawArrakis, green: drawGreen };
+let bgBuilt = "";
+function buildBackground() {
+  const w = W(), h = H(), key = `${bgMode}:${w}x${h}`;
+  if (bgBuilt === key) return;
+  bgC.width = bgDynC.width = w; bgC.height = bgDynC.height = h;
+  if (BG_DRAW[bgMode]) {
+    const [tmp, tc] = canvas(w, h);
+    BG_DRAW[bgMode](tc, w, h);
+    bgc.filter = bgMode === "office" ? `blur(${Math.max(1, h / 400)}px)` : "none";   // lekka głębia ostrości
+    bgc.drawImage(tmp, 0, 0);
+    bgc.filter = "none";
+  } else if (bgMode === "custom" && customC.width > 1) {
+    const s = Math.max(w / customC.width, h / customC.height);
+    bgc.drawImage(customC, (w - customC.width * s) / 2, (h - customC.height * s) / 2, customC.width * s, customC.height * s);
+  }
+  bgBuilt = key;
+}
+
+// Unoszący się piasek na Arrakis.
+const sand = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), v: 0.0015 + Math.random() * 0.004, l: 0.5 + Math.random() }));
+function drawBackgroundLayer(target) {
+  const w = W(), h = H();
+  if (bgMode === "blur") {
+    blc.filter = "blur(3px)";
+    blc.drawImage(src, 0, 0, blurC.width, blurC.height);
+    blc.filter = "none";
+    target.drawImage(blurC, 0, 0, w, h);
+    return;
+  }
+  buildBackground();
+  if (bgMode !== "arrakis") { target.drawImage(bgC, 0, 0); return; }
+  bdc.drawImage(bgC, 0, 0);
+  bdc.strokeStyle = "rgba(245,210,160,.35)"; bdc.lineWidth = Math.max(1, h / 500);
+  bdc.beginPath();
+  for (const p of sand) {
+    p.x += p.v; if (p.x > 1.05) { p.x = -0.05; p.y = 0.45 + Math.random() * 0.55; }
+    const x = p.x * w, y = p.y * h + Math.sin(p.x * 20 + p.l * 5) * h * 0.005;
+    bdc.moveTo(x, y); bdc.lineTo(x + p.l * h * 0.012, y + h * 0.001);
+  }
+  bdc.stroke();
+  target.drawImage(bgDynC, 0, 0);
+}
+
+// ---------- render ----------
+function drawEyes(w, h) {
+  if (!roi) return;
+  const base = hexToRgb(ui.color.value);
+  const ovImg = new ImageData(roi.w, roi.h);
+  timed("eyes", () => EYES.forEach((e, n) => processEye(e, n, w, h, base, val("strength"), val("iris"), ovImg.data)));
+  if (eyeC.width < roi.w || eyeC.height < roi.h) { eyeC.width = Math.max(eyeC.width, roi.w); eyeC.height = Math.max(eyeC.height, roi.h); }
+  eyc.putImageData(ovImg, 0, 0);
+  ctx.drawImage(eyeC, 0, 0, roi.w, roi.h, roi.x, roi.y, roi.w, roi.h);
+  timed("glow", () => drawGlow(w, h, base, val("glow") * Math.max(eyeAlpha[0], eyeAlpha[1])));
+}
+
+function render(w, h) {
+  ctx.drawImage(src, 0, 0, w, h);
+  if (comparing) return;
+  if (ui.effect.checked && (eyeAlpha[0] || eyeAlpha[1]) && head.vx) timed("effect", () => drawEyes(w, h));
+  if (bgMode !== "none" && personReady) {
+    ctx.save();
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.drawImage(personC, 0, 0, w, h);
+    ctx.globalCompositeOperation = "destination-over";
+    drawBackgroundLayer(ctx);
+    ctx.restore();
+  }
+}
+
+// ---------- pętla ----------
+// Każda klatka: model twarzy + najwyżej jedno cięższe zadanie (dłonie albo włosy) – na zmianę,
+// zamiast wszystkiego naraz. Gdy komputer nie nadąża, strona sama przechodzi w tryb oszczędny.
+const perf = {};
+function timed(name, fn) {
+  const a = performance.now();
+  try { return fn(); } finally { const v = performance.now() - a; perf[name] = perf[name] ? perf[name] * 0.9 + v * 0.1 : v; }
+}
+const lastRun = { hands: -1e9, hair: -1e9, person: -1e9 };
+const mainSkipped = [];
+let autoEco = false, slowSince = 0, fastSince = 0, lastTs = 0, lastProcessed = 0, useRaf = false;
+const nextTs = () => (lastTs = Math.max(performance.now(), lastTs + 0.01));
+let fpsCount = 0, fpsT = performance.now();
+
+function processFrame() {
+  const w = out.width, h = out.height;
+  if (!w || video.readyState < 2) return;
+  frameNo++;
+  src = video;
+  const t0 = performance.now();
+  lastProcessed = t0;
+  const eco = ui.eco.checked || autoEco, mult = eco ? 2 : 1;
+
+  let newFace = false;
+  if (landmarker) timed("face", () => {
+    try {
+      const res = landmarker.detectForVideo(video, nextTs());
+      const lm = (res.faceLandmarks || [])[0];
+      if (lm && lm.length >= 478) {
+        rawFace = lm; lastSeen = performance.now(); faceT = t0; newFace = true;
+        const cats = res.faceBlendshapes?.[0]?.categories;
+        if (cats) {
+          const get = (name) => cats.find((c) => c.categoryName === name)?.score ?? 0;
+          blinks = [get("eyeBlinkLeft"), get("eyeBlinkRight")];
+        }
+      }
+    } catch (e) { console.warn(e); }
+  });
+  const now = performance.now();
+  const needFace = ui.effect.checked && rawFace && now - lastSeen < 1000;
+
+  // Sylwetka do tła – lekki model, co klatkę (w trybie oszczędnym co drugą).
+  if (personSeg && bgMode !== "none" && frameNo - lastRun.person >= mult) {
+    lastRun.person = frameNo; timed("person", () => segmentPerson(nextTs()));
+  }
+  // Jedno z cięższych zadań na klatkę – to, które najdłużej czeka.
+  const due = [];
+  // Bez wątków ciężki model zatrzymuje obraz – jeśli liczy się za długo, pomijamy go.
+  if (perf.hands > 45 && !mainSkipped.includes("wykrywanie dłoni")) mainSkipped.push("wykrywanie dłoni");
+  if (perf.hair > 60 && !hairWorkerReady && !mainSkipped.includes("omijanie włosów")) mainSkipped.push("omijanie włosów");
+  if (handLandmarker && ui.cover.checked && needFace && !mainSkipped.includes("wykrywanie dłoni")) due.push(["hands", (frameNo - lastRun.hands) / (3 * mult)]);
+  if (hairSeg && !hairWorkerReady && ui.hair.checked && needFace && head.vx && !mainSkipped.includes("omijanie włosów")) due.push(["hair", (frameNo - lastRun.hair) / (10 * mult)]);
+  const pick = due.filter((d) => d[1] >= 1).sort((a, b) => b[1] - a[1])[0];
+  if (pick?.[0] === "hands") {
+    lastRun.hands = frameNo;
+    timed("hands", () => {
+      try {
+        const r = handLandmarker.detectForVideo(video, nextTs());
+        hands = (r.landmarks || []).map((hl) => hl.map((p) => [p.x * w, p.y * h]));
+        handsSeen = now;
+      } catch (e) { console.warn(e); }
+    });
+  } else if (pick?.[0] === "hair") {
+    lastRun.hair = frameNo; timed("hair", () => segmentHair(now));
+  }
+
+  if (pick?.[0] !== "hair") maybeHair(now, needFace, mult, true);
+  finishFrame(t0, now, w, h, newFace, 0);
+}
+
+// Włosy liczy osobny wątek – zlecenie kosztuje główny wątek ułamek milisekundy.
+function maybeHair(now, needFace, mult, workerOnly) {
+  if (!ui.hair.checked || !needFace || !head.vx) return;
+  if (workerOnly && !hairWorkerReady) return;
+  if (!hairWorkerReady && (!hairSeg || mainSkipped.includes("omijanie włosów"))) return;
+  if (frameNo - lastRun.hair < (hairWorkerReady ? 6 : 10) * mult) return;
+  // Wolny model włosów (np. bez karty graficznej) uruchamiamy rzadziej, żeby nie przyblokował twarzy.
+  if (hairWorkerReady && now - hairSentAt < Math.max(250, 3 * (perf.hairModel || 0)) * mult) return;
+  hairSentAt = now;
+  lastRun.hair = frameNo; timed("hair", () => segmentHair(now));
+}
+
+function finishFrame(t0, now, w, h, newFace, workerMs, lagMs = 0) {
+  updateTracking(now, w, h, newFace, lagMs);
+  render(w, h);
+  recordFrame();
+
+  // Automatyczny tryb oszczędny.
+  const total = performance.now() - t0 + workerMs;
+  perf.total = perf.total ? perf.total * 0.9 + total * 0.1 : total;
+  if (!ui.eco.checked) {
+    if (perf.total > 30) { fastSince = 0; slowSince ||= now; if (now - slowSince > 2000) autoEco = true; }
+    else if (perf.total < 14) { slowSince = 0; fastSince ||= now; if (autoEco && now - fastSince > 6000) autoEco = false; }
+    else slowSince = fastSince = 0;
+  }
+  fpsCount++;
+  if (now - fpsT > 1000) {
+    diag.outFps = Math.round((fpsCount * 1000) / (now - fpsT));
+    diag.camFps = presented && presentedAt ? Math.round(((presented - presentedAt) * 1000) / (now - fpsT)) : Math.round((camCount * 1000) / (now - fpsT));
+    presentedAt = presented; camCount = 0;
+    $("fpsChip").textContent = `${diag.outFps} kl./s` + (diag.camFps && diag.camFps < diag.outFps + 3 && diag.camFps < 24 ? ` (kamera daje ${diag.camFps})` : "") + (autoEco && !ui.eco.checked ? " · oszczędny (auto)" : "") + (liveMode ? " · płynny obraz" : "");
+    $("fpsChip").title = Object.entries(perf).map(([k, v]) => `${k}: ${v.toFixed(1)} ms`).join("\n");
+    fpsCount = 0; fpsT = now;
+    updateDiag();
+    const ok = rawFace && now - lastSeen < 500;
+    updateHint(now);
+    $("faceChip").classList.toggle("ok", !!ok);
+    $("faceText").textContent = ok ? "Twarz wykryta" : "Szukam twarzy…";
+  }
+}
+
+// ---------- wątek modeli ----------
+// Wszystkie modele (twarz, dłonie, sylwetka) liczą się w osobnym wątku. Główny wątek tylko rysuje,
+// więc strona i panel nie zacinają się, nawet gdy modele są wolne. Wątek oddaje tę samą klatkę,
+// którą dostał, razem z wynikami – efekt jest zawsze dokładnie na oczach.
+const VISION_WORKER_SRC = `
+var module = { exports: {} }, exports = module.exports;
+for (let i = 0; ; i++) {   // przy chwilowym błędzie sieci próbujemy jeszcze raz
+  try { importScripts("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.cjs"); break; }
+  catch (e) { if (i >= 2) throw e; }
+}
+(() => {   // własny zakres nazw – nie koliduje z nazwami w bibliotece
+const { FaceLandmarker, HandLandmarker, ImageSegmenter, FilesetResolver } = module.exports;
+let files = null, face = null, hands = null, person = null, lastTs = 0, segCan = null, segCtx = null, cpuOnly = false;
+const ts = () => (lastTs = Math.max(performance.now(), lastTs + 0.01));
+async function make(Task, opts) {
+  const mk = (delegate) => Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate } });
+  if (cpuOnly) return mk("CPU");
+  try { return await mk("GPU"); } catch (e) { return mk("CPU"); }
+}
+const TASKS = { hands: () => HandLandmarker, person: () => ImageSegmenter };
+self.onmessage = async (e) => {
+  const m = e.data;
+  if (m.type === "init") {
+    try {
+      cpuOnly = !!m.cpu;
+      files = await FilesetResolver.forVisionTasks(m.wasm);
+      if (m.opts) face = await make(FaceLandmarker, m.opts);
+      self.postMessage({ type: "ready" });
+    } catch (err) { self.postMessage({ type: "error", message: String(err) }); }
+    return;
+  }
+  if (m.type === "load") {
+    try {
+      const t = await make(TASKS[m.what](), m.opts);
+      if (m.what === "hands") hands = t; else person = t;
+      self.postMessage({ type: "loaded", what: m.what, ok: true });
+    } catch (err) { self.postMessage({ type: "loaded", what: m.what, ok: false, message: String(err) }); }
+    return;
+  }
+  if (m.type !== "frame") return;
+  const b = m.bitmap, res = { type: "result", small: m.small, fw: m.fw, fh: m.fh, bitmap: b, times: {} }, transfer = [b];
+  let t = performance.now();
+  if (face) try {
+    const r = face.detectForVideo(b, ts());
+    const lm = (r.faceLandmarks || [])[0];
+    if (lm && lm.length >= 478) {
+      const a = new Float32Array(lm.length * 3);
+      for (let i = 0; i < lm.length; i++) { a[i * 3] = lm[i].x; a[i * 3 + 1] = lm[i].y; a[i * 3 + 2] = lm[i].z; }
+      res.face = a; transfer.push(a.buffer);
+      const cats = r.faceBlendshapes && r.faceBlendshapes[0] && r.faceBlendshapes[0].categories;
+      if (cats) {
+        const get = (n) => { const c = cats.find((c) => c.categoryName === n); return c ? c.score : 0; };
+        res.blinks = [get("eyeBlinkLeft"), get("eyeBlinkRight")];
+      }
+    }
+  } catch (err) { res.error = String(err); }
+  if (face) res.times.face = performance.now() - t;
+  if (m.hands && hands) {
+    t = performance.now();
+    try {
+      const r = hands.detectForVideo(b, ts());
+      res.hands = (r.landmarks || []).map((hl) => hl.map((p) => [p.x, p.y]));
+    } catch (err) {}
+    res.times.hands = performance.now() - t;
+  }
+  if (m.person && person) {
+    t = performance.now();
+    try {
+      if (!segCan) { segCan = new OffscreenCanvas(m.segW, m.segH); segCtx = segCan.getContext("2d"); }
+      if (segCan.width !== m.segW || segCan.height !== m.segH) { segCan.width = m.segW; segCan.height = m.segH; }
+      segCtx.drawImage(b, 0, 0, m.segW, m.segH);
+      person.segmentForVideo(segCan, ts(), (r) => {
+        const k = r.confidenceMasks;
+        if (!k || !k.length) return;
+        const a = k[k.length - 1].getAsFloat32Array().slice();
+        res.person = a; res.pw = k[0].width; res.ph = k[0].height; transfer.push(a.buffer);
+      });
+    } catch (err) {}
+    res.times.person = performance.now() - t;
+  }
+  self.postMessage(res, transfer);
+};
+})();`;
+const FACE_OPTS = {
+  baseOptions: { modelAssetPath: FACE_MODEL }, runningMode: "VIDEO", numFaces: 1,
+  minFaceDetectionConfidence: 0.5, minFacePresenceConfidence: 0.3, minTrackingConfidence: 0.3,
+  outputFaceBlendshapes: true,
+};
+const HAND_OPTS = {
+  baseOptions: { modelAssetPath: HAND_MODEL }, runningMode: "VIDEO", numHands: 2,
+  minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+};
+const PERSON_OPTS = {
+  baseOptions: { modelAssetPath: PERSON_MODEL }, runningMode: "VIDEO",
+  outputConfidenceMasks: true, outputCategoryMask: false,
+};
+let vw = null, vwReady = false, vwBusy = false, vwSentAt = 0, wantFrame = false;
+let vwModels = {}, vwApi = null;
+let liveMode = false, pendingNewFace = false, lastWorkerMs = 0, camCount = 0;
+function spawnVisionWorker(faceOpts, onResult, cpu = cpuOnly()) {
+  return new Promise((resolve) => {
+    let w;
+    try { w = new Worker(URL.createObjectURL(new Blob([VISION_WORKER_SRC], { type: "text/javascript" }))); }
+    catch (e) { diag.workerErr = "nie można utworzyć wątku: " + e.message; resolve(null); return; }
+    const api = { w, models: {}, waiters: {}, dead: false,
+      load(what, opts) { return new Promise((r) => { api.waiters[what] = r; w.postMessage({ type: "load", what, opts }); }); } };
+    const fail = (msg) => { msg = String(msg || "błąd ładowania wątku"); console.warn("Wątek modeli:", msg); diag.workerErr = msg; api.dead = true; w.terminate(); resolve(null); };
+    w.onerror = (e) => fail(e.message);
+    const timer = setTimeout(() => fail("wątek nie odpowiedział w 60 s"), 60000);
+    w.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "ready") { clearTimeout(timer); resolve(api); }
+      else if (m.type === "error") fail(m.message);
+      else if (m.type === "loaded") { api.models[m.what] = m.ok; api.waiters[m.what]?.(m.ok); }
+      else if (m.type === "result") onResult(m);
+    };
+    w.postMessage({ type: "init", wasm: WASM_URL, opts: faceOpts, cpu });
+  });
+}
+async function startVisionWorker() {
+  vwApi = await spawnVisionWorker(FACE_OPTS, onVisionResult);
+  // Druga próba – tylko na procesorze (gdy karta graficzna w wątku zawiodła).
+  if (!vwApi && !cpuOnly()) vwApi = await spawnVisionWorker(FACE_OPTS, onVisionResult, true);
+  if (!vwApi) return false;
+  vw = vwApi.w; vwModels = vwApi.models; vwReady = true;
+  return true;
+}
+async function loadInWorker(api, what, name, opts) {
+  loading.add(name); showLoading();
+  try { return await api.load(what, opts); } finally { loading.delete(name); showLoading(); }
+}
+
+// Dłonie liczy drugi, osobny wątek – równolegle z twarzą, więc nie spowalnia obrazu.
+let handW = null, handBusy = false, handSentAt = 0;
+async function startHandWorker() {
+  const api = await spawnVisionWorker(null, onHandResult);
+  if (api && await loadInWorker(api, "hands", "dłonie", HAND_OPTS)) { handW = api; return true; }
+  api?.w.terminate();
+  return vwReady ? loadInWorker(vwApi, "hands", "dłonie", HAND_OPTS) : false;   // zapasowo: w wątku twarzy
+}
+// Kopia klatki dla modeli. Gdy nie rysujemy zwróconej klatki (płynny obraz), wysyłamy mniejszą:
+// modele i tak zmniejszają obraz do 128–256 px, a mniejsza kopia to szybsze kopiowanie i krótsze opóźnienie.
+function smallFrames() { return cpuOnly() || liveMode; }
+function frameBitmap(small) {
+  const w = video.videoWidth, h = video.videoHeight;
+  if (!small || w <= 860) return createImageBitmap(video);
+  const k = 854 / w;
+  return createImageBitmap(video, { resizeWidth: 854, resizeHeight: Math.round(h * k), resizeQuality: "low" });
+}
+function sendHands() {
+  if (!handW || handBusy || !out.width) return;
+  handBusy = true; handSentAt = performance.now();
+  frameBitmap(true).then((bitmap) => handW.w.postMessage({ type: "frame", bitmap, hands: true }, [bitmap]))
+    .catch(() => { handBusy = false; });
+}
+function onHandResult(m) {
+  handBusy = false;
+  m.bitmap.close();
+  if (m.times.hands) perf.hands = perf.hands ? perf.hands * 0.9 + m.times.hands * 0.1 : m.times.hands;
+  if (m.hands) { hands = m.hands.map((hl) => hl.map((p) => [p[0] * out.width, p[1] * out.height])); handsSeen = performance.now(); }
+}
+
+function sendFrame() {
+  if (!vwReady || vwBusy || !out.width || video.readyState < 2) return;
+  vwBusy = true; wantFrame = false; vwSentAt = performance.now();
+  frameNo++;
+  const eco = ui.eco.checked || autoEco, mult = eco ? 2 : 1;
+  const needFace = ui.effect.checked && rawFace && performance.now() - lastSeen < 1000;
+  const person = vwModels.person && bgMode !== "none" && frameNo - lastRun.person >= mult;
+  if (person) lastRun.person = frameNo;
+  let handsNow = false;
+  if (ui.cover.checked && needFace && frameNo - lastRun.hands >= (handW ? 2 : 3) * mult) {
+    // Wolny model dłoni nie może zająć całego procesora – odstęp rośnie razem z jego czasem.
+    if (handW) { if (!handBusy && performance.now() - handSentAt > Math.max(60, (perf.hands > 100 ? 8 : cpuOnly() ? 5 : 3) * (perf.hands || 0)) * mult) { lastRun.hands = frameNo; sendHands(); } }
+    else if (vwModels.hands) { lastRun.hands = frameNo; handsNow = true; }
+  }
+  const sentAt = vwSentAt, small = smallFrames(), fw = video.videoWidth, fh = video.videoHeight;
+  frameBitmap(small).then((bitmap) => {
+    vw.postMessage({ type: "frame", sentAt, small, fw, fh, bitmap, hands: handsNow, person, segW: segC.width, segH: segC.height }, [bitmap]);
+  }).catch(() => { vwBusy = false; });
+}
+function onVisionResult(m) {
+  vwBusy = false;
+  const b = m.bitmap, w = out.width, h = out.height;
+  const now = performance.now();
+  const latency = now - vwSentAt;
+  perf.latency = perf.latency ? perf.latency * 0.9 + latency * 0.1 : latency;
+  // Gdy modele są wolne, nie czekamy z obrazem: pokazujemy każdą klatkę z kamery od razu,
+  // a oczy przesuwamy o przewidziany ruch głowy („płynny obraz”).
+  // Bez karty graficznej zawsze płynny obraz (modele i tak nie nadążą za 30 kl./s).
+  if (!liveMode && (perf.latency > 40 || cpuOnly())) liveMode = true;
+  else if (liveMode && perf.latency < 28 && !cpuOnly()) liveMode = false;
+  if (m.fw !== w || m.fh !== h) { b.close(); if (wantFrame) sendFrame(); return; }   // zmieniono kamerę
+  lastProcessed = now;
+  let workerMs = 0;
+  for (const [k, v] of Object.entries(m.times)) { perf[k] = perf[k] ? perf[k] * 0.9 + v * 0.1 : v; workerMs += v; }
+  lastWorkerMs = workerMs;
+  let newFace = false;
+  if (m.face) {
+    const a = m.face, lm = new Array(a.length / 3);
+    for (let i = 0; i < lm.length; i++) lm[i] = { x: a[i * 3], y: a[i * 3 + 1], z: a[i * 3 + 2] };
+    rawFace = lm; lastSeen = now; faceT = vwSentAt; newFace = true;
+    if (m.blinks) blinks = m.blinks;
+  }
+  if (m.hands) { hands = m.hands.map((hl) => hl.map((p) => [p[0] * w, p[1] * h])); handsSeen = now; }
+  if (m.person) timed("personMask", () => applyPersonMask(m.person, m.pw, m.ph));
+  if (liveMode || m.small) {
+    if (newFace) { pendingNewFace = true; timed("template", () => captureTemplate(b, rawFace, w, h, vwSentAt)); }
+    b.close();
+  } else {
+    src = b;
+    try {
+      const mult = ui.eco.checked || autoEco ? 2 : 1;
+      maybeHair(now, ui.effect.checked && rawFace && now - lastSeen < 1000, mult, false);
+      finishFrame(now, now, w, h, newFace, workerMs, 0);
+    } finally { src = video; b.close(); }
+  }
+  if (wantFrame) sendFrame();   // kamera dała już nową klatkę – od razu następna
+}
+function renderLive() {
+  const w = out.width, h = out.height;
+  if (!w || video.readyState < 2) return;
+  const now = performance.now();
+  src = video;
+  const mult = ui.eco.checked || autoEco ? 2 : 1;
+  maybeHair(now, ui.effect.checked && rawFace && now - lastSeen < 1000, mult, false);
+  const nf = pendingNewFace; pendingNewFace = false;
+  finishFrame(now, now, w, h, nf, lastWorkerMs, now - faceT);
+}
+
+// Pętla napędzana nowymi klatkami z kamery (requestVideoFrameCallback). Zapasowo – zwykła pętla animacji.
+function tick() {
+  camCount++;
+  if (vwReady) { wantFrame = true; sendFrame(); if (liveMode) renderLive(); }
+  else processFrame();
+}
+let presented = 0, presentedAt = 0;
+function onVideoFrame(_now, meta) {
+  if (useRaf) return;
+  if (meta?.presentedFrames) presented = meta.presentedFrames;
+  tick();
+  video.requestVideoFrameCallback(onVideoFrame);
+}
+function onRaf() {
+  if (video.currentTime !== lastVideoTime) { lastVideoTime = video.currentTime; tick(); }
+  requestAnimationFrame(onRaf);
+}
+function startLoop() {
+  if ("requestVideoFrameCallback" in HTMLVideoElement.prototype) {
+    video.requestVideoFrameCallback(onVideoFrame);
+    setInterval(() => {
+      if (!document.hidden && video.readyState >= 2 && performance.now() - lastProcessed > 1500) {
+        if (vwReady && vwBusy && performance.now() - vwSentAt > 15000) {
+          // Wątek modeli przestał odpowiadać – przechodzimy na modele w głównym wątku.
+          console.warn("Wątek modeli nie odpowiada – przełączam na główny wątek.");
+          diag.workerErr = "wątek przestał odpowiadać";
+          vw.terminate(); vw = null; vwReady = false; vwBusy = false; liveMode = false;
+          handW?.w.terminate(); handW = null;
+          loadMainModels();
+        } else if (!useRaf && !vwReady) { useRaf = true; requestAnimationFrame(onRaf); }
+      }
+    }, 1000);
+  } else { useRaf = true; requestAnimationFrame(onRaf); }
+}
+
+// ---------- nagrywanie ----------
+let recorder = null, recC = null, recCtx = null, recStart = 0, recChunks = [];
+function recordFrame() {
+  if (!recorder) return;
+  if (recC.width !== out.width || recC.height !== out.height) { recC.width = out.width; recC.height = out.height; }
+  recCtx.setTransform(ui.mirror.checked ? -1 : 1, 0, 0, 1, ui.mirror.checked ? out.width : 0, 0);
+  recCtx.drawImage(out, 0, 0);
+  const sec = Math.floor((performance.now() - recStart) / 1000);
+  $("recText").textContent = `REC ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+function toggleRecording() {
+  const btn = $("rec");
+  if (recorder) { recorder.stop(); return; }
+  if (!out.width || typeof MediaRecorder === "undefined") { alert("Ta przeglądarka nie umie nagrywać – użyj Chrome lub Edge."); return; }
+  [recC, recCtx] = canvas(out.width, out.height);
+  const types = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"];
+  const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || "";
+  recChunks = [];
+  recorder = new MediaRecorder(recC.captureStream(30), { mimeType, videoBitsPerSecond: 6e6 });
+  recorder.ondataavailable = (e) => e.data.size && recChunks.push(e.data);
+  recorder.onstop = () => {
+    const type = recorder.mimeType || mimeType || "video/webm";
+    const blob = new Blob(recChunks, { type });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `oczy-ibadu-${new Date().toISOString().replace(/[:.]/g, "-")}.${type.includes("mp4") ? "mp4" : "webm"}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    recorder = null;
+    btn.classList.remove("on"); btn.textContent = "⏺ Nagraj klip";
+    $("recChip").classList.add("hidden");
+  };
+  recStart = performance.now();
+  recorder.start(1000);
+  btn.classList.add("on"); btn.textContent = "⏹ Zatrzymaj";
+  $("recChip").classList.remove("hidden");
+}
+
+// ---------- podpowiedź, gdy kamera nie widzi twarzy ----------
+let noFaceSince = 0;
+function updateHint(now) {
+  const ok = rawFace && now - lastSeen < 800;
+  if (ok || !ui.effect.checked || !out.width) noFaceSince = 0;
+  else noFaceSince ||= now;
+  const show = noFaceSince && now - noFaceSince > 4000;
+  if (show) $("hint").textContent = "Nie widzę twarzy – usiądź przodem do kamery i zapal światło przed sobą 💡";
+  $("hint").classList.toggle("hidden", !show);
+}
+
+// ---------- diagnostyka ----------
+// Sama sprawdza najczęstsze przyczyny zacinania i mówi, co zrobić.
+const diag = { outFps: 0, camFps: 0, gpu: "?", softGpu: false, hiddenCount: 0, workerErr: "", hairErr: "" };
+// Bez prawdziwej karty graficznej „grafika” jest udawana na procesorze i modele liczą się na niej wolniej
+// niż bezpośrednio na procesorze – wtedy używamy od razu procesora.
+function cpuOnly() { return diag.softGpu; }
+(function detectGpu() {
+  try {
+    const gl = document.createElement("canvas").getContext("webgl2") || document.createElement("canvas").getContext("webgl");
+    if (!gl) { diag.gpu = "brak WebGL"; diag.softGpu = true; return; }
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    diag.gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    diag.softGpu = /swiftshader|llvmpipe|software|basic render|microsoft basic/i.test(diag.gpu);
+  } catch { diag.gpu = "nieznana"; }
+})();
+document.addEventListener("visibilitychange", () => { if (document.hidden) diag.hiddenCount++; });
+function diagProblems() {
+  const p = [];
+  if (/basic render|basic display/i.test(diag.gpu)) p.push("Windows nie ma sterownika karty graficznej („Microsoft Basic Render Driver” to sterownik zastępczy) – cała grafika liczy się na procesorze. Naprawa: prawy przycisk na Start → Menedżer urządzeń → Karty graficzne. Jeśli widzisz „Podstawowa karta graficzna firmy Microsoft”, zainstaluj sterownik: Ustawienia → Windows Update → Opcje zaawansowane → Aktualizacje opcjonalne, albo pobierz go ze strony producenta (NVIDIA, AMD, Intel albo producenta laptopa). Potem uruchom komputer ponownie.");
+  else if (diag.softGpu) p.push("Przeglądarka NIE używa karty graficznej – modele liczą się na procesorze, bardzo wolno. Włącz: Ustawienia przeglądarki → System → „Używaj akceleracji grafiki, jeśli jest dostępna”, potem uruchom przeglądarkę ponownie.");
+  if (!vwReady && diag.workerErr) p.push("Osobny wątek modeli nie wystartował, więc wszystko liczy się w jednym wątku (wolniej). Powód: " + diag.workerErr);
+  if (mainSkipped.length) p.push(`Żeby obraz się nie zacinał, wyłączyłem automatycznie: ${mainSkipped.join(", ")} – na tym komputerze liczą się za wolno.`);
+  const camSet = stream?.getVideoTracks()[0]?.getSettings();
+  // Gdy sama strona jest przeciążona, nie zrzucamy winy na kamerkę.
+  if (diag.camFps && diag.camFps < 24 && (vwReady || perf.total < 30)) p.push(`Sama kamerka daje tylko ${diag.camFps} kl./s – strona nie pokaże więcej, niż dostaje. Najczęstsze przyczyny: za ciemno (kamerka wydłuża naświetlanie – zapal światło przed sobą, włącz „Wymuś 30 kl./s”), „RightLight”/„kompensacja słabego oświetlenia” w programie kamerki (Logi Tune, G HUB) albo efekty kamery w Windows (Ustawienia → Bluetooth i urządzenia → Kamery → Twoja kamera → wyłącz efekty). Spróbuj też rozdzielczości 480p.`);
+  if (perf.face > 40) p.push(`Model twarzy liczy się ${Math.round(perf.face)} ms na klatkę – komputer jest za wolny na pełną jakość. Wybierz rozdzielczość 480p i wyłącz „Omijaj włosy”.`);
+  if (diag.hiddenCount) p.push(`Okno przeglądarki było ${diag.hiddenCount}× zminimalizowane lub zasłonięte – przeglądarka wtedy wstrzymuje stronę. Nie minimalizuj okna przy streamie (może stać pod Streamlabs, ale nie zminimalizowane).`);
+  if (camSet && camSet.height > 720 && perf.face > 20) p.push("Rozdzielczość 1080p obciąża komputer – wybierz 720p.");
+  return p;
+}
+function diagReport() {
+  const s = stream?.getVideoTracks()[0]?.getSettings() || {};
+  return [
+    `Obraz: ${diag.outFps} kl./s, kamera: ${diag.camFps} kl./s (${s.width || "?"}×${s.height || "?"}, ustawione ${s.frameRate ? Math.round(s.frameRate) : "?"} kl./s)`,
+    `Karta graficzna: ${diag.gpu}${diag.softGpu ? " (PROGRAMOWA!)" : ""}`,
+    `Kamerka: ${fpsInfo}, krótkie naświetlanie: ${ui.fps30.checked ? "tak" : "nie"}, 60 kl./s: ${ui.fps60.checked ? "tak" : "nie"}`,
+    `Tryb: ${vwReady ? "wątek modeli" : "główny wątek" + (diag.workerErr ? ` (błąd wątku: ${diag.workerErr})` : "")}${cpuOnly() ? ", modele na procesorze" : ""}${diag.hairErr ? ` (błąd wątku włosów: ${diag.hairErr})` : ""}${mainSkipped.length ? ", pominięte: " + mainSkipped.join("/") : ""}${handW ? " + wątek dłoni" : ""}${hairWorkerReady ? " + wątek włosów" : ""}${liveMode ? ", płynny obraz" : ""}${autoEco || ui.eco.checked ? ", oszczędny" : ""}`,
+    "Czasy: " + Object.entries(perf).map(([k, v]) => `${k} ${v.toFixed(1)} ms`).join(", "),
+    `Przeglądarka: ${navigator.userAgent}`,
+  ].join("\n");
+}
+function updateDiag() {
+  const probs = diagProblems();
+  const warn = $("warnChip");
+  warn.classList.toggle("hidden", !probs.length);
+  warn.textContent = probs.length ? `⚠ ${probs.length === 1 ? "1 problem" : probs.length + " problemy"} z płynnością – kliknij, żeby zobaczyć` : "";
+  if (!$("diagBox").open) return;
+  $("diagProblems").innerHTML = probs.length ? probs.map((t) => `<li>${t}</li>`).join("") : "<li>Nie widzę problemów.</li>";
+  $("diagText").textContent = diagReport();
+}
+
+// ---------- kamera ----------
+function setStatus(text, spinner = true) {
+  $("statusText").textContent = text || "";
+  $("status").querySelector(".spinner").style.display = spinner ? "" : "none";
+  $("status").classList.toggle("hidden", !text);
+}
+async function listCameras(selectedId) {
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
+  const sel = $("camera");
+  sel.innerHTML = "";
+  devices.forEach((d, i) => {
+    const o = document.createElement("option");
+    o.value = d.deviceId; o.textContent = d.label || `Kamera ${i + 1}`;
+    if (d.deviceId === selectedId) o.selected = true;
+    sel.appendChild(o);
+  });
+}
+async function startCamera(deviceId) {
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  const hRes = +ui.res.value, wRes = Math.round((hRes * 16) / 9);
+  const vc = { width: { ideal: wRes }, height: { ideal: hRes }, frameRate: { ideal: ui.fps60.checked ? 60 : 30, min: 24 } };
+  if (deviceId) vc.deviceId = { exact: deviceId };
+  // Najpierw prosimy o tryb kamerki z co najmniej 24 kl./s (wiele kamerek domyślnie daje w 720p tylko 10–15 kl./s).
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false }); }
+  catch (e) {
+    if (e.name !== "OverconstrainedError" && e.name !== "ConstraintNotSatisfiedError") throw e;
+    vc.frameRate = { ideal: ui.fps60.checked ? 60 : 30 };
+    stream = await navigator.mediaDevices.getUserMedia({ video: vc, audio: false });
+  }
+  await applyFpsMode();
+  video.srcObject = stream;
+  await video.play();
+  const w = video.videoWidth, h = video.videoHeight;
+  out.width = w;
+  out.height = h;
+  segC.height = Math.max(64, Math.round((256 * h) / w));
+  blurC.height = Math.max(24, Math.round((160 * h) / w));
+  lastVideoTime = -1; rawFace = null; hair = null; roi = null; personReady = false; personMask = null; bgBuilt = "";
+  resetSmoothing();
+  await listCameras(stream.getVideoTracks()[0].getSettings().deviceId);
+}
+
+// Kamerka w półmroku sama wydłuża naświetlanie i spada do ~15 kl./s. Ustawiamy krótkie naświetlanie
+// (o ile kamerka pozwala na to przeglądarce), żeby zawsze dawała pełne 30 kl./s.
+let fpsInfo = "";
+async function applyFpsMode() {
+  const track = stream?.getVideoTracks()[0];
+  if (!track) return;
+  const caps = track.getCapabilities?.() || {};
+  const note = $("fpsNote");
+  const maxFps = caps.frameRate?.max ? Math.round(caps.frameRate.max) : null;
+  const setFps = track.getSettings().frameRate;
+  fpsInfo = `kamera: maks. ${maxFps ?? "?"} kl./s, ustawione ${setFps ? Math.round(setFps) : "?"}, naświetlanie: ${caps.exposureMode ? caps.exposureMode.join("/") : "brak kontroli"}`;
+  const capNote = maxFps && maxFps <= 31 && ui.fps60.checked
+    ? `Twoja kamerka umie maksymalnie ${maxFps} kl./s – więcej prawdziwych klatek się z niej nie da wyciągnąć (do 60 kl./s potrzebna jest kamerka 60 kl./s). `
+    : "";
+  if (!caps.exposureMode?.includes("manual") || !caps.exposureTime) {
+    note.textContent = capNote + (ui.fps30.checked ? "Kamerka nie pozwala przeglądarce zmienić naświetlania – jeśli ma mało klatek, zapal światło przed sobą." : "");
+    return;
+  }
+  try {
+    if (ui.fps30.checked) {
+      // exposureTime jest w jednostkach 100 µs (10000 = 1 s); naświetlanie musi być krótsze niż jedna klatka.
+      const target = Math.max(30, Math.min(60, setFps || 30));
+      const t = Math.max(caps.exposureTime.min, Math.min(caps.exposureTime.max, Math.round(9000 / target)));
+      await track.applyConstraints({ advanced: [{ exposureMode: "manual", exposureTime: t }] });
+      note.textContent = capNote + `Naświetlanie ustawione pod ${Math.round(target)} kl./s. Za ciemno? Dodaj światła albo wyłącz „Krótkie naświetlanie”.`;
+    } else {
+      await track.applyConstraints({ advanced: [{ exposureMode: caps.exposureMode.includes("continuous") ? "continuous" : caps.exposureMode[0] }] });
+      note.textContent = capNote;
+    }
+  } catch (e) { console.warn("Naświetlanie:", e); note.textContent = capNote + "Nie udało się zmienić naświetlania tej kamerki."; }
+}
+
+// ---------- modele ----------
+let files = null;
+const loading = new Set();
+function showLoading() {
+  const chip = $("loadChip");
+  chip.classList.toggle("hidden", !loading.size);
+  chip.innerHTML = loading.size ? `<span class="dot"></span>Ładuję: ${[...loading].join(", ")}…` : "";
+}
+async function createTask(Task, name, opts) {
+  loading.add(name); showLoading();
+  try {
+    const mk = (delegate) => Task.createFromOptions(files, { ...opts, baseOptions: { ...opts.baseOptions, delegate } });
+    if (cpuOnly()) return await mk("CPU");
+    try { return await mk("GPU"); } catch { return await mk("CPU"); }
+  } catch (e) { console.warn("Nie wczytano modelu:", name, e); return null; }
+  finally { loading.delete(name); showLoading(); }
+}
+let handP = null, personP = null, hairP = null;
+function ensureOptionalModels() {
+  if (vwReady) {
+    if (ui.cover.checked && !handP) handP = startHandWorker();
+    if (bgMode !== "none" && !personP) personP = loadInWorker(vwApi, "person", "tło", PERSON_OPTS);
+  } else if (files) {
+    if (ui.cover.checked && !handP) handP = createTask(HandLandmarker, "dłonie", HAND_OPTS).then((t) => (handLandmarker = t));
+    if (bgMode !== "none" && !personP) personP = createTask(ImageSegmenter, "tło", PERSON_OPTS).then((t) => (personSeg = t));
+  } else return;
+  if (ui.hair.checked && !hairP) {
+    loading.add("włosy"); showLoading();
+    hairP = startHairWorker().then((ok) => {
+      if (ok) return true;
+      // Gdy wątek nie działa w tej przeglądarce – model w głównym wątku (rzadziej uruchamiany).
+      return createTask(ImageSegmenter, "włosy", {
+        baseOptions: { modelAssetPath: HAIR_MODEL }, runningMode: "IMAGE",
+        outputConfidenceMasks: true, outputCategoryMask: false,
+      }).then((t) => (hairSeg = t));
+    }).finally(() => { loading.delete("włosy"); showLoading(); });
+  }
+}
+
+// Zapasowo: modele w głównym wątku (gdy przeglądarka nie obsługuje wątku modeli).
+async function loadMainModels() {
+  files ||= await FilesetResolver.forVisionTasks(WASM_URL);
+  landmarker ||= await createTask(FaceLandmarker, "twarz", FACE_OPTS);
+  handP = personP = null; handLandmarker = personSeg = null;
+  ensureOptionalModels();
+  return !!landmarker;
+}
+
+async function init() {
+  loadSettings();
+  bindUI();
+  if (!navigator.mediaDevices?.getUserMedia) { setStatus("Ta przeglądarka nie obsługuje kamery. Użyj Chrome lub Edge.", false); return; }
+  try {
+    setStatus("Ładowanie modelu twarzy…");
+    loading.add("twarz"); showLoading();
+    const ok = await startVisionWorker();
+    loading.delete("twarz"); showLoading();
+    if (!ok && !(await loadMainModels())) throw new Error("brak modelu twarzy");
+  } catch (e) {
+    console.error(e);
+    setStatus("Nie udało się pobrać modelu. Sprawdź internet i odśwież stronę.", false);
+    return;
+  }
+  try {
+    setStatus("Zezwól przeglądarce na dostęp do kamery…");
+    await startCamera();
+    setStatus("");
+  } catch (e) {
+    console.error(e);
+    setStatus("Brak dostępu do kamery. Zezwól na kamerę w przeglądarce (ikona kamery na pasku adresu) i odśwież stronę.", false);
+    return;
+  }
+  ensureOptionalModels();
+  startLoop();
+}
+
+// ---------- interfejs ----------
+function updateOutputs() {
+  for (const o of document.querySelectorAll("output[for]")) o.textContent = `${Math.round(val(o.htmlFor) * 100)}%`;
+  for (const s of document.querySelectorAll(".swatch")) s.classList.toggle("active", s.dataset.color === ui.color.value);
+  for (const t of document.querySelectorAll(".tile")) t.classList.toggle("active", t.dataset.bg === bgMode);
+  out.style.transform = ui.mirror.checked ? "scaleX(-1)" : "";
+}
+function setBg(mode) {
+  bgMode = mode; bgBuilt = ""; personReady = false; personMask = null;
+  ensureOptionalModels(); updateOutputs(); saveSettings();
+}
+function drawThumbs() {
+  for (const t of document.querySelectorAll(".tile")) {
+    const c = t.querySelector("canvas"); if (!c) continue;
+    c.width = 192; c.height = 120;
+    const g = c.getContext("2d");
+    if (BG_DRAW[t.dataset.bg]) BG_DRAW[t.dataset.bg](g, 192, 120);
+    if (t.dataset.bg === "blur") {
+      const gr = g.createLinearGradient(0, 0, 192, 120);
+      gr.addColorStop(0, "#5a4a3a"); gr.addColorStop(1, "#2a3448");
+      g.fillStyle = gr; g.fillRect(0, 0, 192, 120);
+      g.filter = "blur(6px)";
+      for (let k = 0; k < 6; k++) { g.fillStyle = `hsla(${30 + k * 40},40%,60%,.6)`; g.beginPath(); g.arc(20 + k * 30, 40 + (k % 3) * 20, 18, 0, 7); g.fill(); }
+      g.filter = "none";
+    }
+    if (t.dataset.bg === "custom" && customC.width > 1) {
+      const s = Math.max(192 / customC.width, 120 / customC.height);
+      g.drawImage(customC, (192 - customC.width * s) / 2, (120 - customC.height * s) / 2, customC.width * s, customC.height * s);
+      $("customIcon").style.display = "none";
+    }
+  }
+}
+function bindUI() {
+  updateOutputs();
+  drawThumbs();
+  for (const id of SETTINGS) ui[id].addEventListener("input", () => { updateOutputs(); saveSettings(); });
+  for (const id of ["cover", "hair"]) ui[id].addEventListener("change", ensureOptionalModels);
+  ui.fps30.addEventListener("change", () => { saveSettings(); applyFpsMode(); });
+  ui.fps60.addEventListener("change", () => { saveSettings(); startCamera($("camera").value).catch(() => startCamera()); });
+  ui.res.addEventListener("change", () => startCamera($("camera").value).catch(() => setStatus("Kamera nie obsługuje tej rozdzielczości.", false)));
+  $("camera").addEventListener("change", (e) => startCamera(e.target.value).catch((err) => { console.error(err); setStatus("Nie można włączyć tej kamery.", false); }));
+  $("swatches").addEventListener("click", (e) => {
+    const c = e.target.dataset?.color; if (!c) return;
+    ui.color.value = c; updateOutputs(); saveSettings();
+  });
+  $("tiles").addEventListener("click", (e) => {
+    const t = e.target.closest(".tile"); if (!t) return;
+    if (t.dataset.bg === "custom" && (customC.width <= 1 || bgMode === "custom")) { $("customFile").click(); return; }
+    setBg(t.dataset.bg);
+  });
+  $("customFile").addEventListener("change", async (e) => {
+    const f = e.target.files?.[0]; if (!f) return;
+    const img = new Image(); img.src = URL.createObjectURL(f);
+    try { await img.decode(); } catch { return; }
+    const s = Math.min(1, 1920 / img.width);
+    customC.width = Math.round(img.width * s); customC.height = Math.round(img.height * s);
+    cuc.drawImage(img, 0, 0, customC.width, customC.height);
+    URL.revokeObjectURL(img.src);
+    drawThumbs(); setBg("custom");
+  });
+  $("snap").addEventListener("click", () => {
+    const [shot, sc] = canvas(out.width, out.height);
+    if (ui.mirror.checked) sc.setTransform(-1, 0, 0, 1, out.width, 0);
+    sc.drawImage(out, 0, 0);
+    shot.toBlob((blob) => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `oczy-ibadu-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }, "image/png");
+  });
+  const setCompare = (v) => { comparing = v; $("compareChip").classList.toggle("hidden", !v); };
+  const cmp = $("compare");
+  cmp.addEventListener("pointerdown", () => setCompare(true));
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) cmp.addEventListener(ev, () => setCompare(false));
+  const togglePanel = () => $("panel").classList.toggle("hidden");
+  const toggleClean = () => document.body.classList.toggle("clean");
+  const toggleFull = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
+  $("hide").addEventListener("click", togglePanel);
+
+  // Zakładki panelu.
+  const showTab = (name) => {
+    for (const b of $("tabs").children) b.classList.toggle("active", b.dataset.tab === name);
+    for (const sec of document.querySelectorAll("section.tabpage")) sec.classList.toggle("show", sec.dataset.tab === name);
+    $("panel").scrollTop = 0;
+  };
+  $("tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) showTab(b.dataset.tab); });
+  $("warnChip").addEventListener("click", () => {
+    $("panel").classList.remove("hidden"); showTab("help"); $("diagBox").open = true; updateDiag();
+    $("diagBox").scrollIntoView({ behavior: "smooth" });
+  });
+
+  // Gotowe style oczu.
+  const PRESETS = {
+    fremen:   { color: "#1f5bff", strength: 0.9,  iris: 0.65, glow: 0.15 },
+    blask:    { color: "#2f6dff", strength: 1,    iris: 0.95, glow: 0.55 },
+    subtelny: { color: "#2a5fd0", strength: 0.55, iris: 0.5,  glow: 0 },
+    indygo:   { color: "#3a2cff", strength: 0.95, iris: 0.6,  glow: 0.2 },
+    lod:      { color: "#00b3c7", strength: 0.85, iris: 0.85, glow: 0.35 },
+    noc:      { color: "#1a3cb0", strength: 1,    iris: 0.35, glow: 0.05 },
+  };
+  const markPreset = () => {
+    for (const b of $("presets").children) {
+      const p = PRESETS[b.dataset.preset];
+      b.classList.toggle("active", Object.entries(p).every(([k, v]) => k === "color" ? ui.color.value === v : Math.abs(val(k) - v) < 0.011));
+    }
+  };
+  $("presets").addEventListener("click", (e) => {
+    const b = e.target.closest(".preset"); if (!b) return;
+    for (const [k, v] of Object.entries(PRESETS[b.dataset.preset])) ui[k].value = v;
+    ui.effect.checked = true;
+    updateOutputs(); saveSettings(); markPreset();
+  });
+  for (const id of ["color", "strength", "iris", "glow"]) ui[id].addEventListener("input", markPreset);
+  $("swatches").addEventListener("click", markPreset);
+  markPreset();
+
+  // Nagrywanie klipu (z efektem i tłem, w odbiciu lustrzanym jak na podglądzie).
+  $("rec").addEventListener("click", toggleRecording);
+  $("diagBox").addEventListener("toggle", updateDiag);
+  $("diagCopy").addEventListener("click", async () => {
+    const txt = diagReport() + "\n" + diagProblems().join("\n");
+    try { await navigator.clipboard.writeText(txt); $("diagCopy").textContent = "✔ Skopiowano – wklej mi w czacie"; }
+    catch { $("diagCopy").textContent = "Zaznacz tekst wyżej i skopiuj (Ctrl+C)"; }
+    setTimeout(() => ($("diagCopy").textContent = "📋 Kopiuj raport"), 3000);
+  });
+  $("clean").addEventListener("click", toggleClean);
+  $("full").addEventListener("click", toggleFull);
+  document.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" && e.target.type !== "checkbox" && e.target.type !== "range") return;
+    if (e.target.tagName === "SELECT") return;
+    const k = e.key.toLowerCase();
+    if (k === "h") togglePanel();
+    else if (k === "s") toggleClean();
+    else if (k === "f") toggleFull();
+    else if (k === "e") { ui.effect.checked = !ui.effect.checked; saveSettings(); }
+    else if (k === "b") setCompare(true);
+    else if (k === "r") toggleRecording();
+    else if (k === "p") $("snap").click();
+    else if (k === "escape") { document.body.classList.remove("clean"); $("panel").classList.remove("hidden"); }
+  });
+  document.addEventListener("keyup", (e) => { if (e.key.toLowerCase() === "b") setCompare(false); });
+}
+
+init();
+</script>
+</body>
+</html>
